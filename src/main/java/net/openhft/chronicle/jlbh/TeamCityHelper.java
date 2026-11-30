@@ -29,6 +29,12 @@ import java.util.Map;
  * TeamCityHelper.teamCityStatsLastRun("myBenchmark", jlbh,
  *         options.iterations(), System.out);
  * }</pre>
+ * <p>
+ * Names and prefixes are escaped using the TeamCity service message rules
+ * ({@code |} becomes {@code ||}, {@code '} becomes {@code |'}, {@code [} and
+ * {@code ]} become {@code |[} and {@code |]}, and line breaks become {@code |n}
+ * or {@code |r}), so probe names containing these characters still yield one
+ * well-formed message per statistic.
  */
 public final class TeamCityHelper {
 
@@ -39,9 +45,10 @@ public final class TeamCityHelper {
     /**
      * Print the contents of a {@link Histogram} in a TeamCity friendly format.
      *
-     * <p>For each percentile, a line similar to the following is written:</p>
+     * <p>For a histogram sampled in nanoseconds, each statistic value is in microseconds.
+     * The median uses the fraction 0.5, for example:</p>
      * <pre>
-     * ##teamcity[buildStatisticValue key='Latency.50.0.java17' value='123.0']
+     * ##teamcity[buildStatisticValue key='Latency.0.5.java17' value='123.0']
      * </pre>
      *
      * @param name        base name for the generated TeamCity statistic keys
@@ -62,7 +69,8 @@ public final class TeamCityHelper {
      *
      * @param prefix     prefix used to construct the TeamCity statistic key. The
      *                   generated key has the form
-     *                   {@code prefix.&lt;probe&gt;.&lt;percentile&gt;}
+     *                   {@code prefix.probe.fraction}, for example {@code bench.read.0.5}
+     *                   for the median, followed by the optional JVM suffix {@code .zing} or {@code .java17}.
      * @param jlbh       benchmark instance providing access to the percentile
      *                   data for the last run
      * @param iterations total number of iterations executed in the run; used to
@@ -98,6 +106,59 @@ public final class TeamCityHelper {
         PercentileSummary summary = new PercentileSummary(false, Collections.singletonList(values), percentages);
         String extra = Jvm.isAzulZing() ? ".zing" : Jvm.isJava15Plus() ? ".java17" : "";
         summary.forEachRow(((percentile, rowValues, variance) ->
-                printStream.println("##teamcity[buildStatisticValue key='" + s + "." + percentile + extra + "' value='" + rowValues[0] + "']")));
+                printStream.println("##teamcity[buildStatisticValue key='" + tcEscape(s + "." + percentile + extra) + "' value='" + rowValues[0] + "']")));
+    }
+
+    /**
+     * Escapes a value for use inside a TeamCity service message attribute.
+     * <p>
+     * The characters {@code | ' [ ]}, carriage return, line feed and the Unicode
+     * line separators U+0085, U+2028 and U+2029 are prefixed or replaced as
+     * required by the TeamCity service message grammar, so that names containing
+     * them still produce a single, well-formed message.
+     */
+    static String tcEscape(@NotNull String value) {
+        StringBuilder sb = null;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            String replacement;
+            switch (c) {
+                case '|':
+                    replacement = "||";
+                    break;
+                case '\'':
+                    replacement = "|'";
+                    break;
+                case '\n':
+                    replacement = "|n";
+                    break;
+                case '\r':
+                    replacement = "|r";
+                    break;
+                case '[':
+                    replacement = "|[";
+                    break;
+                case ']':
+                    replacement = "|]";
+                    break;
+                case '\u0085':
+                    replacement = "|x";
+                    break;
+                case '\u2028':
+                    replacement = "|l";
+                    break;
+                case '\u2029':
+                    replacement = "|p";
+                    break;
+                default:
+                    if (sb != null)
+                        sb.append(c);
+                    continue;
+            }
+            if (sb == null)
+                sb = new StringBuilder(value.length() + 8).append(value, 0, i);
+            sb.append(replacement);
+        }
+        return sb == null ? value : sb.toString();
     }
 }
