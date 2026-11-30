@@ -6,6 +6,7 @@ package net.openhft.chronicle.jlbh;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Calculates values for the run summary.
@@ -19,7 +20,8 @@ public final class PercentileSummary {
     private final double[] percentiles;
 
     /**
-     * Constructor
+     * Retains the run list, its value arrays and the percentile array.
+     * Changes to these inputs are visible when the summary is rendered.
      *
      * @param skipFirst      Whether to skip the value from the first run when calculating variance
      * @param percentileRuns The values for the individual runs
@@ -41,15 +43,15 @@ public final class PercentileSummary {
     public void printSummary() {
         System.out.print("    %ile    ");
         for (int i = 0; i < percentileRuns.size(); i++) {
-            System.out.printf("%10d", i);
+            System.out.printf(Locale.ROOT, "%10d", i);
         }
         System.out.println("    var   ");
         forEachRow((percentile, values, variance) -> {
-            System.out.printf("%10f: ", percentile);
+            System.out.printf(Locale.ROOT, "%10f: ", percentile);
             for (double value : values) {
-                System.out.printf("%10f", value);
+                System.out.printf(Locale.ROOT, "%10f", value);
             }
-            System.out.printf("%10f%n", variance);
+            System.out.printf(Locale.ROOT, "%10f%n", variance);
         });
     }
 

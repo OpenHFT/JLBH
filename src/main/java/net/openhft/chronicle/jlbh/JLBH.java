@@ -56,6 +56,11 @@ import static java.lang.String.format;
 @SuppressWarnings({"unused", "this-escape"})
 public class JLBH implements NanoSampler {
     public static final int TIME_CALL_NANO_TIME = 18;
+    // summary table layout: a padded percentile label, then one VALUE_FORMAT column per run
+    // and one for the variation, each followed by a space
+    private static final int PERCENTILE_LABEL_WIDTH = 9;
+    private static final int VALUE_WIDTH = 12;
+    private static final String VALUE_FORMAT = "%" + VALUE_WIDTH + ".2f";
     private final SortedMap<String, Histogram> additionHistograms = new ConcurrentSkipListMap<>();
     // wait time between invocations in nanoseconds
     private final long latencyBetweenTasks;
@@ -520,7 +525,7 @@ public class JLBH implements NanoSampler {
         printStream.println("Run time: " + totalRunTime / 1000.0 + " s, distribution: " + latencyDistributor);
         printStream.println("Correcting for co-ordinated:" + jlbhOptions.accountForCoordinatedOmission);
         printStream.println("Target throughput:" + jlbhOptions.throughput + "/" + timeUnitToString(jlbhOptions.throughputTimeUnit) + " = 1 message every " + (latencyBetweenTasks / 1000) + "us");
-        printStream.printf("%-48s", format("End to End: (%,d)", endToEndHistogram.totalCount()));
+        printStream.printf("%-48s", format(Locale.ROOT, "End to End: (%,d)", endToEndHistogram.totalCount()));
         printStream.println(endToEndHistogram.toMicrosFormat());
         if (!jlbhOptions.disableTailLatencyAdvisory && !abortTestRun.get()
                 && endToEndHistogram.totalCount() >= jlbhOptions.iterations) {
@@ -535,12 +540,12 @@ public class JLBH implements NanoSampler {
                 ds.add(value.getPercentiles());
 //                if (value.totalCount() != jlbhOptions.iterations)
 //                    warning = " WARNING " + value.totalCount() + "!=" + jlbhOptions.iterations;
-                printStream.printf("%-48s", format("%s (%,d)", key, value.totalCount()));
+                printStream.printf("%-48s", format(Locale.ROOT, "%s (%,d)", key, value.totalCount()));
                 printStream.println(value.toMicrosFormat());
             });
         }
         if (jlbhOptions.recordOSJitter) {
-            printStream.printf("%-48s", format("OS Jitter (%,d)", osJitterHistogram.totalCount()));
+            printStream.printf("%-48s", format(Locale.ROOT, "OS Jitter (%,d)", osJitterHistogram.totalCount()));
             printStream.println(osJitterHistogram.toMicrosFormat());
         }
         printStream.println(padUntil("----", 100, '-'));
@@ -657,14 +662,16 @@ public class JLBH implements NanoSampler {
      *
      * <pre>
      * -------------------------------- SUMMARY (label) us -------------------------
-     * Percentile   run1         run2         run3      % Variation
+     * Percentile       run1         run2         run3  % Variation
      * 50.0:            8.07         8.07         6.10        17.69
      * ...
      * worst:          12.56        12.56        10.61        10.93
      * ----
      * </pre>
      *
-     * Each percentile value is printed in microseconds with two decimal places.
+     * Each percentile value is printed in microseconds with two decimal places,
+     * using {@code '.'} as the decimal separator whatever the default locale.
+     * Every header ends in the same column as the values below it.
      * The final column displays the percentage variation between the largest and
      * smallest values present in the row. The number of {@code run} columns is
      * determined by {@link JLBHOptions#runs}.
@@ -697,9 +704,9 @@ public class JLBH implements NanoSampler {
                 try {
                     appendable.append(formatPercentile(percentile));
                     for (double value : values) {
-                        appendable.append(format("%12.2f ", value));
+                        appendable.append(format(Locale.ROOT, VALUE_FORMAT + " ", value));
                     }
-                    appendable.append(format("%12.2f%n", variance));
+                    appendable.append(format(Locale.ROOT, VALUE_FORMAT + "%n", variance));
                 } catch (IOException e) {
                     throw new IORuntimeException("Error writing percentile summary", e);
                 }
@@ -711,16 +718,22 @@ public class JLBH implements NanoSampler {
         }
     }
 
+    /**
+     * Format the label of one summary row, e.g. {@code "99.99997:"}, padded with
+     * spaces to {@link #PERCENTILE_LABEL_WIDTH} characters.
+     *
+     * <p>Percentages are rounded to six decimal places. Longer labels retain
+     * all their characters, including the trailing colon.</p>
+     */
     private String formatPercentile(double percentile) {
         String s;
         if (percentile == 1) {
             s = "worst";
         } else {
-            double p2 = Math.round(percentile * 1e6) / 1e4;
+            double p2 = Math.round(percentile * 1e8) / 1e6;
             s = Double.toString(p2);
         }
-        s += ":     ";
-        return s.substring(0, 9);
+        return padUntil(s + ":", PERCENTILE_LABEL_WIDTH, ' ').toString();
     }
 
     /**
@@ -746,17 +759,28 @@ public class JLBH implements NanoSampler {
         sb.append("%n");
     }
 
+    /**
+     * Build the header of the summary table. Each {@code runN} heading, and the
+     * final {@code % Variation} heading, is right aligned so that it ends in the
+     * same column as the {@link #VALUE_FORMAT} values printed below it.
+     */
     private String generateRunSummaryHeader(int runs) {
         StringBuilder sb = new StringBuilder();
         sb.append("Percentile");
-        for (int i = 1; i < runs + 1; i++) {
-            if (i == 1)
-                sb.append("   run").append(i);
-            else
-                sb.append("         run").append(i);
+        int end = PERCENTILE_LABEL_WIDTH;
+        for (int i = 1; i <= runs + 1; i++) {
+            end += VALUE_WIDTH;
+            appendRightAligned(sb, i <= runs ? "run" + i : "% Variation", end);
+            end++; // the space after each value
         }
-        sb.append("      % Variation");
         return sb.toString();
+    }
+
+    private static void appendRightAligned(StringBuilder sb, String heading, int end) {
+        sb.append(' ');
+        while (sb.length() + heading.length() < end)
+            sb.append(' ');
+        sb.append(heading);
     }
 
     private String timeUnitToString(@NotNull TimeUnit timeUnit) {
