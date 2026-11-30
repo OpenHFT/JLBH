@@ -215,7 +215,7 @@ public class JLBH implements NanoSampler {
      * <p>Once warmed up, the benchmark executes the configured number of runs.
      * For each run the method loops over all iterations invoking
      * {@link JLBHTask#run(long)} at the calculated start time. After every run
-     * {@link #endOfRun(int, long)} prints run statistics and resets the histograms
+     * {@link #endOfRun(int, long, AffinityReport.Source, AffinityLock)} prints run statistics and resets the histograms
      * in preparation for the next run.
      * After the final run {@link #endOfAllRuns()} outputs the summary and calls
      * the result consumer.</p>
@@ -234,7 +234,7 @@ public class JLBH implements NanoSampler {
     // Preserve the existing pacing loop: extracting watchdog cleanup must not change benchmark timing.
     @SuppressWarnings("java:S3776")
     private void runBenchmark() {
-        initStartOSJitterMonitor();
+        initStartOSJitterMonitor(AffinityReport.Source.BEFORE_ACQUIRE);
         long warmupStart = warmup();
         int interruptCheckThrottle = 0;
         int interruptCheckThrottleMask = 1024 - 1;
@@ -302,7 +302,7 @@ public class JLBH implements NanoSampler {
                     jlbhOptions.jlbhTask.run(startTimeNs);
                 }
 
-                endOfRun(run, runStart);
+                endOfRun(run, runStart, AffinityReport.Source.SUPPLIER, lock);
             }
         } finally {
             // no timeout abort while results are reported or after start() returns
@@ -395,8 +395,8 @@ public class JLBH implements NanoSampler {
      * {@link OSJitterMonitor} thread is started to record operating system
      * scheduling jitter.
      */
-    private void initStartOSJitterMonitor() {
-        recordHostInfo("before-init", 0);
+    private void initStartOSJitterMonitor(AffinityReport.Source source) {
+        recordHostInfo("before-init", 0, source, null);
         jlbhOptions.jlbhTask.init(this);
         if (jlbhOptions.recordOSJitter) {
             osJitterMonitor.setDaemon(true);
@@ -412,9 +412,11 @@ public class JLBH implements NanoSampler {
         return warmupStart;
     }
 
-    private void recordHostInfo(String phase, int run) {
-        if (jlbhOptions.recordHostInfo)
+    private void recordHostInfo(String phase, int run, AffinityReport.Source source, AffinityLock lock) {
+        if (jlbhOptions.recordHostInfo) {
             printStream.println(HostSnapshot.capture().line(phase, run));
+            printStream.println(AffinityReport.line(phase, run, source, lock));
+        }
     }
 
     private void endOfAllRuns() {
@@ -451,13 +453,13 @@ public class JLBH implements NanoSampler {
      */
     // Only the benchmark thread increments runsCompleted; the watchdog only reads it.
     @SuppressWarnings("java:S3078")
-    private void endOfRun(int run, long runStart) {
+    private void endOfRun(int run, long runStart, AffinityReport.Source source, AffinityLock lock) {
         while (!abortTestRun.get() && endToEndHistogram.totalCount() < jlbhOptions.iterations) {
             Thread.yield();
         }
 
         long totalRunTime = System.currentTimeMillis() - runStart;
-        recordHostInfo("run-end", run + 1);
+        recordHostInfo("run-end", run + 1, source, lock);
 
         percentileRuns.add(endToEndHistogram.getPercentiles());
 
@@ -498,7 +500,7 @@ public class JLBH implements NanoSampler {
      * Watchdog loop: every ten seconds, abort if neither the sample count nor the run count has
      * changed for longer than {@link JLBHOptions#timeout(long)}. Progress is measured from when the
      * watchdog starts, using {@link System#nanoTime()}. A change in either direction counts as
-     * progress because {@link #endOfRun(int, long)} resets the sample count. Exits when
+     * progress because {@link #endOfRun(int, long, AffinityReport.Source, AffinityLock)} resets the sample count. Exits when
      * interrupted by {@link #stopTimeoutChecker()}.
      */
     private void checkSampleTimeout() {
@@ -546,7 +548,7 @@ public class JLBH implements NanoSampler {
     public void eventLoopHandler(@NotNull EventLoop eventLoop) {
         if (!jlbhOptions.accountForCoordinatedOmission)
             throw new UnsupportedOperationException();
-        initStartOSJitterMonitor();
+        initStartOSJitterMonitor(AffinityReport.Source.REGISTERING);
         eventLoop.addHandler(new WarmupHandler());
         Jvm.pause(100);
         waitForWarmupToComplete(System.currentTimeMillis());
@@ -919,7 +921,7 @@ public class JLBH implements NanoSampler {
                 }
             } else {
                 if (endToEndHistogram.totalCount() >= iterations) {
-                    endOfRun(run - 1, runStart);
+                    endOfRun(run - 1, runStart, AffinityReport.Source.EVENT_LOOP, null);
                     resetTime();
                     waitingForEndOfRun = false;
                     if (run == jlbhOptions.runs) {

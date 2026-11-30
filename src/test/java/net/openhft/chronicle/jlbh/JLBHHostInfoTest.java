@@ -3,6 +3,8 @@
  */
 package net.openhft.chronicle.jlbh;
 
+import net.openhft.affinity.Affinity;
+import net.openhft.affinity.AffinityLock;
 import net.openhft.chronicle.threads.MediumEventLoop;
 import net.openhft.chronicle.threads.Pauser;
 import org.junit.jupiter.api.Test;
@@ -12,7 +14,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
+import java.time.Instant;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -30,11 +34,13 @@ class JLBHHostInfoTest {
         PrintStream stream = new PrintStream(output, true);
         CountDownLatch complete = new CountDownLatch(1);
         AtomicLong sampledThread = new AtomicLong();
+        AtomicReference<String> nativeTid = new AtomicReference<>();
         JLBHTask task = new JLBHTask() {
             private JLBH benchmark;
             public void init(JLBH benchmark) { this.benchmark = benchmark; stream.println("TASK_INIT"); }
             public void run(long start) {
                 sampledThread.set(Thread.currentThread().getId());
+                nativeTid.set(AffinityReport.reportingTid(Affinity::getThreadId));
                 benchmark.sample(System.nanoTime() - start);
             }
             @Override
@@ -43,7 +49,7 @@ class JLBHHostInfoTest {
             public void complete() { complete.countDown(); }
         };
         long caller = Thread.currentThread().getId();
-        JLBH benchmark = new JLBH(options(task).recordHostInfo(true), stream, null);
+        JLBH benchmark = new JLBH(options(task).acquireLock(() -> null).recordHostInfo(true), stream, null);
         if (eventLoop) {
             try (MediumEventLoop loop = new MediumEventLoop(null, "host-info", Pauser.busy(), true, null)) {
                 loop.start();
@@ -56,12 +62,19 @@ class JLBHHostInfoTest {
         }
         String text = output.toString();
         String[] records = Arrays.stream(text.split("\\R")).filter(line -> line.startsWith("Host: ")).toArray(String[]::new);
+        String[] affinity = Arrays.stream(text.split("\\R")).filter(line -> line.startsWith("Affinity: schema=1 ")).toArray(String[]::new);
+        assertEquals(3, affinity.length, text);
+        assertTrue(affinity[0].contains("reservation=" + (eventLoop ? "registering" : "before-acquire") + " "));
+        assertTrue(text.indexOf(affinity[0]) < text.indexOf("TASK_INIT"));
         assertEquals(3, records.length, text);
         assertTrue(records[0].contains("phase=before-init run=0 "));
         assertTrue(records[0].contains("java_thread_id=" + caller + " "));
         for (int run = 1; run <= 2; run++) {
             assertTrue(records[run].contains("phase=run-end run=" + run + " "));
             assertTrue(records[run].contains("java_thread_id=" + sampledThread.get() + " "));
+            assertTrue(affinity[run].contains("reporting_native_tid=" + nativeTid.get() + " "));
+            if (!eventLoop)
+                assertTrue(affinity[run].contains("reservation=no-handle reserved_cpu=unknown"));
         }
         assertTrue(text.indexOf(records[0]) < text.indexOf("TASK_INIT"));
         assertTrue(text.indexOf(records[1]) < text.indexOf("RUN_COMPLETE"));
@@ -80,12 +93,26 @@ class JLBHHostInfoTest {
         JLBH disabled = new JLBH(options, new PrintStream(output), null);
         assertThrows(IllegalStateException.class, disabled::start);
         assertFalse(output.toString().contains("Host: "));
+        assertFalse(output.toString().contains("Affinity: "));
         options.recordHostInfo(true);
         JLBH enabled = new JLBH(options, new PrintStream(output), null);
         assertThrows(IllegalStateException.class, enabled::start);
         assertTrue(output.toString().contains("phase=before-init"));
         assertFalse(output.toString().contains("phase=run-end"));
         assertSame(options, options.recordHostInfo(false));
+    }
+
+    @Test
+    void unallocatedHandleAndUnavailableSensors() {
+        try (AffinityLock lock = AffinityLock.acquireLock("none")) {
+            String line = AffinityReport.line("run-end", 1, AffinityReport.Source.SUPPLIER, lock);
+            assertTrue(line.contains("reservation=unallocated reserved_cpu=unknown owner_pid=unknown"));
+        }
+        Instant start = Instant.parse("2026-11-30T12:00:00Z");
+        assertEquals("7000", AffinityReport.age(start, start.plusSeconds(7)));
+        assertEquals("unknown", AffinityReport.age(start, start.minusMillis(1)));
+        assertEquals("unknown", AffinityReport.reportingTid(() -> { throw new UnsupportedOperationException(); }));
+        assertEquals("unknown", AffinityReport.reportingTid(() -> -1));
     }
 
     private static JLBHOptions options(JLBHTask task) {
