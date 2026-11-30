@@ -88,7 +88,9 @@ class JLBHPercentileSummaryFormatTest {
 
     @Test
     void debugSummaryUsesTheSameDecimalSeparatorInBothLocales() throws Exception {
-        Locale savedLocale = Locale.getDefault(Locale.Category.FORMAT);
+        Locale savedLocale = Locale.getDefault();
+        Locale savedFormat = Locale.getDefault(Locale.Category.FORMAT);
+        Locale savedDisplay = Locale.getDefault(Locale.Category.DISPLAY);
         PrintStream savedOut = System.out;
         PercentileSummary summary = new PercentileSummary(false,
                 java.util.Collections.singletonList(new double[] {1500}), new double[] {0.5});
@@ -97,7 +99,7 @@ class JLBHPercentileSummaryFormatTest {
             for (Locale locale : new Locale[] {Locale.US, Locale.GERMANY}) {
                 ByteArrayOutputStream bytes = new ByteArrayOutputStream();
                 try (PrintStream capture = new PrintStream(bytes, true, "UTF-8")) {
-                    Locale.setDefault(Locale.Category.FORMAT, locale);
+                    Locale.setDefault(locale);
                     System.setOut(capture);
                     summary.printSummary();
                 } finally {
@@ -106,7 +108,9 @@ class JLBHPercentileSummaryFormatTest {
                 outputs.add(bytes.toString("UTF-8"));
             }
         } finally {
-            Locale.setDefault(Locale.Category.FORMAT, savedLocale);
+            Locale.setDefault(savedLocale);
+            Locale.setDefault(Locale.Category.FORMAT, savedFormat);
+            Locale.setDefault(Locale.Category.DISPLAY, savedDisplay);
         }
         assertEquals(outputs.get(0), outputs.get(1));
         assertTrue(outputs.get(0).contains("1.500000"));
