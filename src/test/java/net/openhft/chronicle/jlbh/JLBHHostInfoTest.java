@@ -9,6 +9,8 @@ import net.openhft.chronicle.threads.MediumEventLoop;
 import net.openhft.chronicle.threads.Pauser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -100,6 +102,29 @@ class JLBHHostInfoTest {
         assertTrue(output.toString().contains("phase=before-init"));
         assertFalse(output.toString().contains("phase=run-end"));
         assertSame(options, options.recordHostInfo(false));
+    }
+
+    @Test @EnabledOnOs(OS.LINUX)
+    void allocatedHandleReportsOnlyOwnershipSupportedByTheRuntime() {
+        try (AffinityLock lock = AffinityLock.acquireLock(false)) {
+            org.junit.jupiter.api.Assumptions.assumeTrue(lock.isAllocated());
+            String line = AffinityReport.line("run-end", 1, AffinityReport.Source.SUPPLIER, lock);
+            assertTrue(line.contains("reservation=allocated reserved_cpu=" + lock.cpuId() + " "), line);
+            try {
+                AffinityLock.class.getMethod("reservationOwner");
+            } catch (NoSuchMethodException olderRelease) {
+                assertTrue(line.contains("owner_pid=unknown owner_native_tid=unknown"), line);
+                return;
+            }
+            String tid = AffinityReport.reportingTid(Affinity::getThreadId);
+            assertTrue(line.contains("owner_pid=" + Affinity.getAffinityImpl().getProcessId()
+                    + " owner_native_tid=" + tid + " "), line);
+            assertFalse(line.contains("acquired_at=unknown"), line);
+            assertFalse(line.contains("owner_since=unknown"), line);
+            String current = AffinityReport.line("run-end", 1, AffinityReport.Source.EVENT_LOOP, null);
+            assertEquals(line.substring(line.indexOf(" reserved_cpu="), line.indexOf(" reservation_age_ms=")),
+                    current.substring(current.indexOf(" reserved_cpu="), current.indexOf(" reservation_age_ms=")));
+        }
     }
 
     @Test
