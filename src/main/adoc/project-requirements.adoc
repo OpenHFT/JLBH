@@ -131,6 +131,7 @@ A background thread measures scheduling gaps exceeding a configured threshold (`
 Post-run, results can be persisted for offline analysis (`result.csv` by default).
 CSV files use UTF-8, preserving valid Unicode probe names on every platform.
 Readers must select UTF-8 rather than relying on their default charset.
+A probe name containing a comma, double quote, CR or LF is quoted as in RFC 4180 (embedded quotes doubled), so each probe occupies exactly one row with the same number of cells as the header.
 Malformed Unicode and write, flush or close failures are reported as `IOException`; the file may be incomplete on failure.
 
 === 4.6 FN-006 Event Loop Integration
