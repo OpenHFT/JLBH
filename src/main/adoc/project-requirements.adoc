@@ -54,6 +54,8 @@ JLBH is delivered as a *Maven* artefact (`net.openhft:jlbh`) and depends on Chro
 * Model load via configurable `throughput(int, TimeUnit)` and *LatencyDistributor*s.
 * Provide additional named probes via `addProbe(String)`.
 * Record OS-level jitter and present it as a separate probe.
+* In event-loop mode, release the jitter-monitor thread when the measured handler finishes or the loop stops.
+  A task exception that the event loop handles by retrying must leave jitter monitoring active.
 * Output run summaries to `PrintStream` and expose structured results via `JLBHResult`.
 * Serialise the final run to CSV (`JLBHResultSerializer`).
 * Integrate with CI (TeamCity helper emits `##teamcity` statistics lines).

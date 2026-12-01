@@ -605,7 +605,8 @@ public class JLBH implements NanoSampler {
      * Call this instead of {@link #start()} to run JLBH using an external
      * {@link EventLoop}. The warmup and benchmark handlers are registered with
      * the supplied event loop so that all work executes on that loop's thread.
-     * The caller is expected to manage the lifecycle of the event loop itself.
+     * The caller manages the event loop. Once the measured handler is installed,
+     * removing it or stopping the loop also stops this benchmark's jitter monitor.
      * <p>
      * When {@link JLBHOptions#hostLock(boolean)} is enabled, the host lock is
      * acquired on the calling thread before {@link JLBHTask#init(JLBH)} and
@@ -870,7 +871,7 @@ public class JLBH implements NanoSampler {
      */
     private final class OSJitterMonitor extends Thread {
         final AtomicBoolean reset = new AtomicBoolean(false);
-        final AtomicBoolean running = new AtomicBoolean(false);
+        final AtomicBoolean running = new AtomicBoolean(true);
 
         /**
          * Monitor loop that samples {@code System.nanoTime()} to detect scheduling
@@ -888,7 +889,6 @@ public class JLBH implements NanoSampler {
          */
         @Override
         public void run() {
-
             // make sure this thread is not bound by its parent.
             Affinity.setAffinity(AffinityLock.BASE_AFFINITY);
             @Nullable AffinityLock affinityLock = null;
@@ -1042,6 +1042,7 @@ public class JLBH implements NanoSampler {
 
         @Override
         public void loopFinished() {
+            osJitterMonitor.terminate();
             releaseHostLease();
         }
     }
