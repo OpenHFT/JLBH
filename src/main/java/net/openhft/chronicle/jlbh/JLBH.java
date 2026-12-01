@@ -285,7 +285,7 @@ public class JLBH implements NanoSampler {
 
                 final long iterations = jlbhOptions.iterations;
 
-                for (int i = 0; i < iterations; i++) {
+                for (long i = 0; i < iterations; i++) {
 
                     if (i % 16 == 0 && i % mod == 0 && startTimeNs > lastPrint + length) {
                         printStream.printf("... run %,d out of %,d%n", i, iterations);
