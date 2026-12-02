@@ -67,16 +67,6 @@ public class JLBHOptions {
     }
 
     /**
-     * Suppress the post-run tail-ratio advisory. The default comes from
-     * jlbh.disableTailLatencyAdvisory (false when unset); this setter overrides it.
-     * No advisory is emitted unless a supported ratio strictly exceeds its threshold.
-     */
-    public JLBHOptions disableTailLatencyAdvisory(boolean disable) {
-        this.disableTailLatencyAdvisory = disable;
-        return this;
-    }
-
-    /**
      * Number of iterations per second to be pushed through the benchmark
      *
      * @param throughput defaults to 10,000
