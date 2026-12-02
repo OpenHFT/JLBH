@@ -4,7 +4,7 @@
 package net.openhft.chronicle.jlbh;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
-public class OptionsPropertyTest {
+public class HostInfoOptionsPropertyTest {
     @Test void unsetTrueFalseAndBuilderOverride() throws Exception {
         run("DEFAULT=false");
         run("DEFAULT=true", "-Djlbh.recordHostInfo=true");
@@ -24,6 +24,7 @@ public class OptionsPropertyTest {
     private static String run(String expected, String... properties) throws Exception {
         java.util.List<String> command = new java.util.ArrayList<>();
         command.add(java.nio.file.Paths.get(System.getProperty("java.home"), "bin", "java").toString());
+        command.add("-Xmx512m");
         command.addAll(java.util.Arrays.asList(properties));
         if (!System.getProperty("java.specification.version").startsWith("1.")) {
         command.add("--add-opens=java.base/java.lang=ALL-UNNAMED");
@@ -32,7 +33,7 @@ public class OptionsPropertyTest {
         }
         command.add("-cp");
         command.add(System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")));
-        command.add(OptionsPropertyTest.class.getName());
+        command.add(HostInfoOptionsPropertyTest.class.getName());
         java.nio.file.Path log = java.nio.file.Files.createTempFile("jlbh-options", ".log");
         ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile());
         for (String key : new String[]{"JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"}) builder.environment().remove(key);
