@@ -3,11 +3,13 @@
  */
 package net.openhft.chronicle.jlbh;
 
+import net.openhft.chronicle.core.util.Histogram;
 import net.openhft.chronicle.core.util.NanoSampler;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.lang.reflect.Method;
+import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -16,6 +18,21 @@ import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Test;
 
 class JLBHAdditionalCoverageTest {
+    @Test
+    void defaultHistogramStartsAtOneHundredNanoseconds() {
+        JLBH jlbh = new JLBH(newHarness(new NoOpTask()), silentPrintStream(), null);
+        Histogram histogram = jlbh.createHistogram();
+
+        assertEquals(35 * 256, histogram.sampleCount().length);
+        assertTrue(histogram.sample(99) < 0);
+        assertEquals(1, histogram.totalCount());
+        assertEquals(0, Arrays.stream(histogram.sampleCount()).sum());
+
+        assertEquals(0, histogram.sample(100));
+        assertEquals(1, histogram.sampleCount()[0]);
+        assertEquals(2, histogram.totalCount());
+    }
+
     /**
      * Exercises {@link JLBH#abort()} to ensure the running harness can be stopped safely.
      */

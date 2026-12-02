@@ -55,7 +55,7 @@ The `startTimeNs` is the calculated ideal start time for the iteration.
 ** Provided by the `chronicle-core` library.
 ** Key characteristics:
 *** Stores frequencies of samples in logarithmically scaled buckets, enabling high precision over a wide dynamic range.
-*** Configured by `JLBH` (via `createHistogram()`) for typically 35 bits of range and 8 significant figures.
+*** The default `createHistogram()` starts at 100 ns and allocates 256 buckets per doubling across 35 doublings.
 *** Provides methods to extract percentile data (e.g., `getPercentiles()`).
 
 * `JLBHResult`
@@ -169,7 +169,7 @@ JLBH pays careful attention to how latency data is recorded, structured, and rep
 ** All latency durations are measured and recorded in nanoseconds.
 ** `System.nanoTime()` is the fundamental source for time measurements, chosen for its high resolution and (on most systems) monotonic behavior.
 ** For each active probe (end-to-end, user-defined additional probes, OS jitter), a `net.openhft.chronicle.core.util.Histogram` instance is maintained.
-*** These histograms are configured by `JLBH.createHistogram()` for high precision (typically 8 significant figures of value) and a wide dynamic range (typically 35 bits, covering from nanoseconds to many seconds).
+*** With the default histogram, a latency below 100 ns increases the probe's total count without incrementing a bucket.
 
 * **Immutable Results**:
 ** A core design principle is the immutability of benchmark results.

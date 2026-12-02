@@ -75,6 +75,7 @@ class JLBHLongIterationsTest {
                 timedOut = true;
                 jlbh.abort();
             }
+            // This latency counts each iteration while keeping it below the 100 ns histogram floor.
             jlbh.sample(1);
         }
     }
