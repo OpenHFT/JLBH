@@ -4,6 +4,7 @@
 package net.openhft.chronicle.jlbh;
 
 import net.openhft.chronicle.core.util.Histogram;
+import net.openhft.chronicle.core.util.NanoSampler;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
@@ -52,13 +53,13 @@ class JLBHPercentileSummaryFormatTest {
      */
     @Test
     void valuesUseDotDecimalSeparatorInAnyLocale() {
-        Locale saved = Locale.getDefault();
+        Locale saved = Locale.getDefault(Locale.Category.FORMAT);
         String summary;
         try {
-            Locale.setDefault(Locale.GERMANY);
+            Locale.setDefault(Locale.Category.FORMAT, Locale.GERMANY);
             summary = summary(10_000, 3);
         } finally {
-            Locale.setDefault(saved);
+            Locale.setDefault(Locale.Category.FORMAT, saved);
         }
         assertTrue(summary.contains("\n50.0:            1.50         1.51         1.52 "), summary);
         assertFalse(summary.contains("1,50"), summary);
@@ -114,6 +115,37 @@ class JLBHPercentileSummaryFormatTest {
         }
         assertEquals(outputs.get(0), outputs.get(1));
         assertTrue(outputs.get(0).contains("1.500000"));
+    }
+
+    @Test
+    void completedRunUsesStableThousandsSeparatorsForEndToEndAndProbe() throws Exception {
+        Locale saved = Locale.getDefault(Locale.Category.FORMAT);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (PrintStream capture = new PrintStream(bytes, true, "UTF-8")) {
+            Locale.setDefault(Locale.Category.FORMAT, Locale.GERMANY);
+            JLBHTask task = new JLBHTask() {
+                private JLBH jlbh;
+                private NanoSampler probe;
+
+                public void init(JLBH benchmark) {
+                    jlbh = benchmark;
+                    probe = benchmark.addProbe("prices");
+                }
+
+                public void run(long startTimeNS) {
+                    probe.sampleNanos(200);
+                    jlbh.sample(200);
+                }
+            };
+            new JLBH(new JLBHOptions().warmUpIterations(1).iterations(1234)
+                    .throughput(1000000).runs(1).recordOSJitter(false)
+                    .acquireLock(() -> null).jlbhTask(task), capture, null).start();
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, saved);
+        }
+        String result = bytes.toString("UTF-8");
+        assertTrue(result.contains("End to End: (1,234)"), result);
+        assertTrue(result.contains("prices (1,234)"), result);
     }
 
     private static String summary(int iterations, int runs) {
