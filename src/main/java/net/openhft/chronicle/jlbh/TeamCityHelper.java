@@ -34,7 +34,8 @@ import java.util.Map;
  * ({@code |} becomes {@code ||}, {@code '} becomes {@code |'}, {@code [} and
  * {@code ]} become {@code |[} and {@code |]}, and line breaks become {@code |n}
  * or {@code |r}), so probe names containing these characters still yield one
- * well-formed message per statistic.
+ * well-formed message per statistic. The Unicode next-line, line-separator and
+ * paragraph-separator characters are encoded as {@code |x}, {@code |l} and {@code |p}.
  */
 public final class TeamCityHelper {
 
