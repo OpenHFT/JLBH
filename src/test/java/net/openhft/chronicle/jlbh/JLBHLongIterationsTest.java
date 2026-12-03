@@ -17,9 +17,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * {@link JLBHOptions#iterations(long)} accepts more than {@code Integer.MAX_VALUE} iterations, so the run loop must
  * count them with a {@code long}. With an {@code int} counter the run never ends.
  * <p>
- * This takes about 40 seconds on its own (longer after other JLBH tests in the same JVM), so it only runs with
- * {@code -Djlbh.slowTests=true}. A {@code @Timeout} would interrupt the run, after which {@code endOfRun} waits for
- * samples that never come, so the task aborts the run itself at a deadline instead.
+ * Enable this long-running test with {@code -Djlbh.slowTests=true}. The task checks its own
+ * deadline and requests an abort if it runs out of time.
  */
 @EnabledIfSystemProperty(named = "jlbh.slowTests", matches = "true")
 class JLBHLongIterationsTest {
