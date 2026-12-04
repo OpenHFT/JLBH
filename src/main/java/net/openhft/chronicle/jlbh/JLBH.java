@@ -210,6 +210,8 @@ public class JLBH implements NanoSampler {
      * the result consumer.</p>
      */
     public void start() {
+        if (jlbhOptions.exactPacing && !jlbhOptions.accountForCoordinatedOmission)
+            throw new IllegalArgumentException("exactPacing requires accountForCoordinatedOmission(true)");
         startTimeoutCheckerIfRequired();
 
         this.testThread = Thread.currentThread();
@@ -231,7 +233,8 @@ public class JLBH implements NanoSampler {
                     if (i % 16 == 0 && i % mod == 0 && startTimeNs > lastPrint + length) {
                         System.out.printf("... run %,d out of %,d%n", i, iterations);
                         lastPrint = startTimeNs;
-                        startTimeNs = System.nanoTime();
+                        if (!jlbhOptions.exactPacing)
+                            startTimeNs = System.nanoTime();
                     }
 
                     if (i == 0 && run == 0) {
@@ -239,7 +242,7 @@ public class JLBH implements NanoSampler {
                         runStart = System.currentTimeMillis();
                         startTimeNs = System.nanoTime();
 
-                    } else {
+                    } else if (i > 0 || !jlbhOptions.exactPacing) {
                         final long latencyBetweenTasks = latencyDistributor.apply(this.latencyBetweenTasks);
                         startTimeNs = nextTaskStartTime(startTimeNs, latencyBetweenTasks);
                     }
@@ -280,7 +283,8 @@ public class JLBH implements NanoSampler {
             long millis = (deadline - now) / 1_000_000 - 2;
             if (millis > 0)
                 Jvm.pause(millis);
-            return busyWaitUntil(deadline);
+            long actual = busyWaitUntil(deadline);
+            return jlbhOptions.exactPacing ? deadline : actual;
         }
         if (interval > 2_000_000) {
             long deadline = System.nanoTime() + interval;
@@ -473,6 +477,8 @@ public class JLBH implements NanoSampler {
      * @throws UnsupportedOperationException if coordinated omission accounting is disabled
      */
     public void eventLoopHandler(@NotNull EventLoop eventLoop) {
+        if (jlbhOptions.exactPacing)
+            throw new IllegalArgumentException("exactPacing is supported by JLBH.start() only");
         if (!jlbhOptions.accountForCoordinatedOmission)
             throw new UnsupportedOperationException();
         initStartOSJitterMonitor();

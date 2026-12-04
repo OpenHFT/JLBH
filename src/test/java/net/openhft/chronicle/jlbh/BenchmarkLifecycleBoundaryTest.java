@@ -10,6 +10,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.locks.LockSupport;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BenchmarkLifecycleBoundaryTest {
@@ -42,6 +43,66 @@ class BenchmarkLifecycleBoundaryTest {
                 .throughput(400).accountForCoordinatedOmission(false).recordOSJitter(false).jlbhTask(task);
         options.acquireLock = () -> null;
         return options;
+    }
+
+    @Test
+    void exactPacingPreservesDistributedIntervalsAndStartsANewWindow() {
+        final List<Long> starts = new ArrayList<>();
+        final long[] intervals = {100_000, 300_000, 200_000};
+        final int[] draws = {0};
+        JLBHTask task = new JLBHTask() {
+            JLBH harness;
+            boolean warmed;
+            public void init(JLBH jlbh) { harness = jlbh; }
+            public void warmedUp() { warmed = true; }
+            public void run(long due) {
+                if (warmed) {
+                    starts.add(due);
+                    if (starts.size() == 2)
+                        pausePastDeadline();
+                }
+                harness.sample(100);
+            }
+            public void runComplete() {
+                if (starts.size() == 4)
+                    pausePastDeadline();
+            }
+        };
+        JLBHOptions opts = options(task).runs(2).iterations(4)
+                .accountForCoordinatedOmission(true).exactPacing(true)
+                .latencyDistributor(ignored -> intervals[draws[0]++ % intervals.length]);
+        new JLBH(opts, new PrintStream(new ByteArrayOutputStream()), null).start();
+        assertEquals(8, starts.size());
+        assertEquals(6, draws[0]);
+        for (int window : new int[]{0, 4}) {
+            for (int i = 0; i < intervals.length; i++)
+                assertEquals(intervals[i], starts.get(window + i + 1) - starts.get(window + i));
+        }
+        assertTrue(starts.get(4) > starts.get(3) + intervals[0]);
+    }
+
+    private static void pausePastDeadline() {
+        long deadline = System.nanoTime() + 4_000_000;
+        long remaining;
+        while ((remaining = deadline - System.nanoTime()) > 0)
+            LockSupport.parkNanos(remaining);
+    }
+
+    @Test
+    void exactPacingDefaultsOffAndCanBeDisabled() {
+        JLBHOptions opts = options(new NothingBenchmark());
+        assertFalse(opts.exactPacing);
+        opts.exactPacing(true).exactPacing(false);
+        new JLBH(opts, new PrintStream(new ByteArrayOutputStream()), null).start();
+    }
+
+    @Test
+    void exactPacingRejectsIncompatibleModesBeforeStarting() {
+        JLBHOptions opts = options(new NothingBenchmark()).exactPacing(true);
+        JLBH benchmark = new JLBH(opts);
+        assertThrows(IllegalArgumentException.class, benchmark::start);
+        opts.accountForCoordinatedOmission(true);
+        assertThrows(IllegalArgumentException.class, () -> benchmark.eventLoopHandler(null));
     }
 
     @Test
