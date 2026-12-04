@@ -19,14 +19,25 @@ JLBHOptions options = new JLBHOptions()
 new JLBH(options).start();
 ----
 
-This offers one iteration every 50 microseconds during measurement. With one pacer alternating between two ready clients, each client gets 10,000 requests/s. A run offers five seconds of traffic at the target rate. Slow completions can extend its wall time.
+The target interval is 50 microseconds. With one pacer alternating between two ready clients, the target is 10,000 requests/s on each. A run offers five seconds of traffic at the target rate. Slow completions can extend its wall time.
 The sample-progress timeout is in milliseconds. With the default timeout disabled, a missing or rejected completion can leave the driver waiting. After a timeout JLBH can print a partial result and return normally. Make the application fail the run if its completion counts or session checks fail, including during shutdown.
 Use the same total offered load for a single-client comparison. Warm-up iterations can arrive much faster than the target rate, so allow the consumer to make progress during warm-up too.
 
 In `JLBHTask.run(long startTimeNS)`, select the client, allocate a unique request ID and register its intended start and client *before* sending. A reply can arrive before the send call returns.
 In the completion callback, capture `System.nanoTime()` immediately. For a matching first completion, record `jlbh.sample(completedNS - startTimeNS)`.
-This includes time spent waiting to dispatch a late iteration. You can also record actual dispatch time to distinguish scheduling lag from service time.
+This includes lateness relative to the start supplied to the task. Record the intended offer deadline and actual dispatch time as well when qualifying a fixed-rate schedule.
 If callbacks arrive on different threads, give sampling a single writer or serialise the writes. Timestamp completion before queuing it for that writer. Record any client-specific probe before the end-to-end sample that completes the iteration.
+
+== Compare two protocol engines
+
+Use each engine at both ends of its own run, with the same business handler, workload, validation and recording policy. Keep mixed-engine sessions as a separate interoperability check.
+For a FIX order, read the client's monotonic clock immediately before constructing the request. Where the counterparty echoes the client order ID verbatim, encode that timestamp and a unique ordinal in base 36 in the ID, separated by a dot. Check the counterparty's ID length and character rules first.
+In the client callback, timestamp the first decoded NEW execution report as soon as its execution type and echoed ID are available. Decode the timestamp and check the originating session after taking that reading. Both timestamps belong to the same client JVM.
+A fill may depend on the next crossing order. Time that business outcome separately.
+
+For a constant-rate grid, keep the intended deadline, actual send start and acknowledgement for every offer. Compare deadlines passed to the task with the first deadline of its window plus the ordinal times the interval. Exercise a late wake-up and a slow progress print. An exact grid keeps its deadlines through both events and exposes the delay in dispatch.
+Publish both scheduled-to-acknowledgement and send-to-acknowledgement distributions from the individual samples. Retain counts of refusals, missing replies and late completions beside them.
+Keep required production recording active throughout. After shutdown, reconcile both directions against the stopped stores by session and ID, including the outcomes that arrived after the timed acknowledgement.
 
 == Decide whether a run counts
 
