@@ -130,6 +130,8 @@ public class JLBH implements NanoSampler {
      * @param printStream    stream used for textual output, e.g. {@link System#out}
      * @param resultConsumer consumer that receives the {@link JLBHResult} once the benchmark has
      *                       finished; may be {@code null} if no programmatic result is required
+     * @throws IllegalArgumentException if {@link LatencyDistributors#RANDOM} or
+     *                                  {@link LatencyDistributors#RANDOM2} cannot represent the nominal interval
      * @throws IllegalStateException if {@code jvm.resource.tracing} is empty or parses as
      *                               {@code true}, or no benchmark task is configured
      */
@@ -150,6 +152,10 @@ public class JLBH implements NanoSampler {
         percentileRuns = new ArrayList<>();
         additionalPercentileRuns = new TreeMap<>();
         latencyDistributor = jlbhOptions.latencyDistributor;
+        if (latencyDistributor == LatencyDistributors.RANDOM)
+            LatencyDistributors.validateRandomInterval(latencyBetweenTasks);
+        else if (latencyDistributor == LatencyDistributors.RANDOM2)
+            LatencyDistributors.validateRandom2Interval(latencyBetweenTasks);
 
         this.length = jlbhOptions.iterations > 200_000_000 ? 60_000_000_000L
                 : jlbhOptions.iterations > 50_000_000 ? 20_000_000_000L
@@ -959,13 +965,16 @@ public class JLBH implements NanoSampler {
         private long lastPrint;
 
         JLBHEventHandler() {
-            resetTime();
+            resetTime(false);
             this.lastPrint = nextInvokeTime;
         }
 
-        private void resetTime() {
+        private void resetTime(boolean redrawInterval) {
             runStart = System.currentTimeMillis();
-            nextInvokeTime = System.nanoTime() + latencyBetweenTasks;
+            long initialGap = redrawInterval
+                    ? latencyDistributor.apply(latencyBetweenTasks)
+                    : latencyBetweenTasks;
+            nextInvokeTime = System.nanoTime() + initialGap;
         }
 
         /**
@@ -1004,7 +1013,6 @@ public class JLBH implements NanoSampler {
                 long now = System.nanoTime();
                 if (now >= nextInvokeTime) {
                     jlbhOptions.jlbhTask.run(nextInvokeTime);
-                    nextInvokeTime += latencyBetweenTasks;
                     ++iteration;
                     busy = true;
 
@@ -1013,6 +1021,7 @@ public class JLBH implements NanoSampler {
                         i = 0;
                         run++;
                     } else {
+                        nextInvokeTime += latencyDistributor.apply(latencyBetweenTasks);
                         i++;
                     }
 
@@ -1024,8 +1033,6 @@ public class JLBH implements NanoSampler {
             } else {
                 if (endToEndHistogram.totalCount() >= iterations) {
                     endOfRun(run - 1, runStart, AffinityReport.Source.EVENT_LOOP, null);
-                    resetTime();
-                    waitingForEndOfRun = false;
                     if (run == jlbhOptions.runs) {
                         try {
                             endOfAllRuns();
@@ -1034,6 +1041,8 @@ public class JLBH implements NanoSampler {
                         }
                         throw new InvalidEventHandlerException();
                     }
+                    resetTime(true);
+                    waitingForEndOfRun = false;
                 }
             }
 
