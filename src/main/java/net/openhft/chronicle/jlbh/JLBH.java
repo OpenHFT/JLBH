@@ -82,6 +82,9 @@ public class JLBH implements NanoSampler {
     private final long length;
     // Todo: Remove all concurrent constructs such as volatile and AtomicBoolean
     private volatile long noResultsReturned;
+    // Cumulative across warm-up and measurement so histogram resets cannot hide outstanding work.
+    private volatile long issuedWithTimeout;
+    private volatile long receivedWithTimeout;
     //Use non-atomic when so thread synchronisation is necessary
     private boolean warmedUp;
     private volatile Thread testThread;
@@ -212,9 +215,17 @@ public class JLBH implements NanoSampler {
     public void start() {
         if (jlbhOptions.exactPacing && !jlbhOptions.accountForCoordinatedOmission)
             throw new IllegalArgumentException("exactPacing requires accountForCoordinatedOmission(true)");
-        startTimeoutCheckerIfRequired();
-
         this.testThread = Thread.currentThread();
+        Thread timeoutChecker = startTimeoutCheckerIfRequired();
+        try {
+            runBenchmark();
+        } finally {
+            if (timeoutChecker != null)
+                timeoutChecker.interrupt();
+        }
+    }
+
+    private void runBenchmark() {
         initStartOSJitterMonitor();
         long warmupStart = warmup();
         int interruptCheckThrottle = 0;
@@ -253,7 +264,7 @@ public class JLBH implements NanoSampler {
                         break;
                     }
 
-                    jlbhOptions.jlbhTask.run(startTimeNs);
+                    issueTask(startTimeNs);
                 }
 
                 endOfRun(run, runStart);
@@ -319,12 +330,14 @@ public class JLBH implements NanoSampler {
         return startTimeNs;
     }
 
-    private void startTimeoutCheckerIfRequired() {
+    private Thread startTimeoutCheckerIfRequired() {
         if (jlbhOptions.timeout > 0) {
             Thread sampleTimeoutChecker = new Thread(this::checkSampleTimeout);
             sampleTimeoutChecker.setDaemon(true);
             sampleTimeoutChecker.start();
+            return sampleTimeoutChecker;
         }
+        return null;
     }
 
     private void waitForWarmupToComplete(long warmupStart) {
@@ -364,9 +377,15 @@ public class JLBH implements NanoSampler {
     private long warmup() {
         long warmupStart = System.currentTimeMillis();
         for (int i = 0; i < jlbhOptions.warmUpIterations; i++) {
-            jlbhOptions.jlbhTask.run(System.nanoTime());
+            issueTask(System.nanoTime());
         }
         return warmupStart;
+    }
+
+    private void issueTask(long start) {
+        if (jlbhOptions.timeout > 0)
+            issuedWithTimeout++;
+        jlbhOptions.jlbhTask.run(start);
     }
 
     private void endOfAllRuns() {
@@ -449,21 +468,25 @@ public class JLBH implements NanoSampler {
 
     private void checkSampleTimeout() {
         long previousSampleCount = 0;
-        long previousSampleTime = 0;
-
-        while (true) {
-            Jvm.pause(TimeUnit.SECONDS.toMillis(10));
-
-            if (previousSampleCount < noResultsReturned) {
-                previousSampleCount = noResultsReturned;
-                previousSampleTime = System.currentTimeMillis();
-            } else {
-                if (previousSampleTime < (System.currentTimeMillis() - jlbhOptions.timeout)) {
-                    printStream.println("Sample timed out. Aborting test...");
+        long lastProgress = System.nanoTime();
+        long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(jlbhOptions.timeout);
+        try {
+            while (!Thread.currentThread().isInterrupted()) {
+                Thread.sleep(Math.min(10_000L, jlbhOptions.timeout));
+                long received = receivedWithTimeout;
+                long issued = issuedWithTimeout;
+                if (received != previousSampleCount || received >= issued) {
+                    previousSampleCount = received;
+                    lastProgress = System.nanoTime();
+                } else if (System.nanoTime() - lastProgress >= timeoutNanos) {
+                    printStream.printf("Sample timed out. Missing %,d of %,d issued results (%,d received, including warm-up). Aborting test...%n",
+                            issued - received, issued, received);
                     abort();
-                    break;
+                    return;
                 }
             }
+        } catch (InterruptedException finished) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -657,6 +680,8 @@ public class JLBH implements NanoSampler {
      * @param durationNs latency in nanoseconds
      */
     public void sample(long durationNs) {
+        if (jlbhOptions.timeout > 0)
+            receivedWithTimeout++;
         noResultsReturned++;
         if (noResultsReturned < jlbhOptions.warmUpIterations && !warmedUp) {
             endToEndHistogram.sample(durationNs);

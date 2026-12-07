@@ -75,7 +75,7 @@ Commonly used option methods include:
 
 * `.throughput(int)` - set target iterations per time unit
 * `.iterations(long)` - number of iterations to execute
-* `timeout(long)` aborts the benchmark if no samples are produced for the given number of milliseconds.
+* `timeout(long)` aborts a synchronous benchmark if issued work stops returning samples for the given number of milliseconds. The timeout reports how many issued samples are missing, including warm-up, and excludes future iterations.
 
 For a full list of configuration parameters see `src/main/java/net/openhft/chronicle/jlbh/JLBHOptions.java`.
 
