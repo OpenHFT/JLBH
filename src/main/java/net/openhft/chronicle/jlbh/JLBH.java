@@ -87,6 +87,7 @@ public class JLBH implements NanoSampler {
     private volatile long receivedWithTimeout;
     //Use non-atomic when so thread synchronisation is necessary
     private boolean warmedUp;
+    private volatile boolean warmupSchedulingComplete;
     private volatile Thread testThread;
     private volatile JLBHHostLock hostLease;
     // Incremented by endOfRun so the sample-timeout watchdog sees the per-run reset of
@@ -270,6 +271,7 @@ public class JLBH implements NanoSampler {
         int interruptCheckThrottle = 0;
         int interruptCheckThrottleMask = 1024 - 1;
         AffinityLock lock = jlbhOptions.acquireLock.get();
+        boolean measurementStarted = false;
         try {
             for (int run = 0; run < jlbhOptions.runs && !abortTestRun.get(); run++) {
 
@@ -289,6 +291,7 @@ public class JLBH implements NanoSampler {
 
                     if (i == 0 && run == 0) {
                         waitForWarmupToComplete(warmupStart);
+                        measurementStarted = true;
                         runStart = System.currentTimeMillis();
                         startTimeNs = System.nanoTime();
 
@@ -312,7 +315,8 @@ public class JLBH implements NanoSampler {
             // no timeout abort while results are reported or after start() returns
             stopTimeoutChecker();
             try {
-                endOfAllRuns();
+                if (measurementStarted)
+                    endOfAllRuns();
             } finally {
                 osJitterMonitor.terminate();
                 //noinspection ResultOfMethodCallIgnored
@@ -399,7 +403,7 @@ public class JLBH implements NanoSampler {
     }
 
     private void waitForWarmupToComplete(long warmupStart) {
-        while (!warmUpComplete.get()) {
+        while (!warmUpComplete.get() || !warmupSchedulingComplete) {
             Jvm.pause(500);
             printStream.println("Complete: " + noResultsReturned);
             if (testThread.isInterrupted()) {
@@ -408,9 +412,11 @@ public class JLBH implements NanoSampler {
         }
         printStream.println("Warm up complete (" + jlbhOptions.warmUpIterations + " iterations took " +
                 ((System.currentTimeMillis() - warmupStart) / 1000.0) + " s)");
+        if (!jlbhOptions.disableGcAfterWarmup)
+            PostWarmupGc.await(printStream, jlbhOptions.gcAfterWarmupTimeoutMS);
         if (jlbhOptions.pauseAfterWarmupMS != 0) {
             printStream.println("Pausing after warmup for " + jlbhOptions.pauseAfterWarmupMS + " ms");
-            Jvm.pause(jlbhOptions.pauseAfterWarmupMS);
+            SettlingPause.await(jlbhOptions.pauseAfterWarmupMS);
         }
         jlbhOptions.jlbhTask.warmedUp();
     }
@@ -429,6 +435,7 @@ public class JLBH implements NanoSampler {
         jlbhOptions.jlbhTask.init(this);
         if (jlbhOptions.recordOSJitter) {
             osJitterMonitor.setDaemon(true);
+            osJitterMonitor.running.set(true);
             osJitterMonitor.start();
         }
     }
@@ -438,6 +445,7 @@ public class JLBH implements NanoSampler {
         for (int i = 0; i < jlbhOptions.warmUpIterations; i++) {
             issueTask(System.nanoTime());
         }
+        warmupSchedulingComplete = true;
         return warmupStart;
     }
 
@@ -608,8 +616,10 @@ public class JLBH implements NanoSampler {
             handedToEventLoop = true;
         } finally {
             // otherwise the event loop thread releases the lease after the last run, or when the loop stops
-            if (!handedToEventLoop)
+            if (!handedToEventLoop) {
+                osJitterMonitor.terminate();
                 releaseHostLease();
+            }
         }
     }
 
@@ -845,7 +855,6 @@ public class JLBH implements NanoSampler {
          */
         @Override
         public void run() {
-            running.set(true);
 
             // make sure this thread is not bound by its parent.
             Affinity.setAffinity(AffinityLock.BASE_AFFINITY);
@@ -1017,8 +1026,10 @@ public class JLBH implements NanoSampler {
 
         @Override
         public boolean action() throws InvalidEventHandlerException {
-            if (iteration >= jlbhOptions.warmUpIterations)
+            if (iteration >= jlbhOptions.warmUpIterations) {
+                warmupSchedulingComplete = true;
                 throw InvalidEventHandlerException.reusable();
+            }
 
             jlbhOptions.jlbhTask.run(System.nanoTime());
             ++iteration;
