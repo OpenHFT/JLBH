@@ -97,6 +97,10 @@ Each measurement window has its own origin. Each subsequent deadline advances by
 When a wake-up or progress print is late, overdue offers are delivered in order with their scheduled timestamps.
 Record dispatch separately to observe that delay. Existing timing configurations retain their pacing.
 
+=== Asynchronous request/reply workloads
+
+For a paced workload with replies on other threads, see link:src/main/adoc/async-request-reply.adoc[Measure asynchronous request/reply latency across clients].
+
 === Adding custom probes
 
 JLBH lets you time additional stages of your benchmark using `addProbe(String)`.
