@@ -58,13 +58,14 @@ class GcCompletionTest {
     @Test
     void defaultsAndExplicitOptionsAreIndependent() {
         JLBHOptions options = new JLBHOptions();
+        assertTrue(options.disableGcAfterWarmup);
+        assertEquals(0, options.pauseAfterWarmupMS);
+        assertEquals(10_000, options.gcAfterWarmupTimeoutMS);
+        options.pauseAfterWarmupMS(100);
+        assertTrue(options.disableGcAfterWarmup);
+        options.disableGcAfterWarmup(false);
         assertFalse(options.disableGcAfterWarmup);
         assertEquals(100, options.pauseAfterWarmupMS);
-        assertEquals(10_000, options.gcAfterWarmupTimeoutMS);
-        options.pauseAfterWarmupMS(0);
-        assertFalse(options.disableGcAfterWarmup);
-        options.disableGcAfterWarmup(true);
-        assertTrue(options.disableGcAfterWarmup);
         assertThrows(IllegalArgumentException.class, () -> options.pauseAfterWarmupMS(-1));
         assertThrows(IllegalArgumentException.class, () -> options.gcAfterWarmupTimeoutMS(0));
     }

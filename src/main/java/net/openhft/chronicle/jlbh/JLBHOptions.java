@@ -29,8 +29,8 @@ public class JLBHOptions {
     int runs = 3;
     long iterations = 100_000;
     JLBHTask jlbhTask;
-    int pauseAfterWarmupMS = Math.toIntExact(durationDefault("jlbh.pauseAfterWarmupMS", 100L, 0));
-    boolean disableGcAfterWarmup = Jvm.getBoolean("jlbh.disableGcAfterWarmup");
+    int pauseAfterWarmupMS = Math.toIntExact(durationDefault("jlbh.pauseAfterWarmupMS", 0L, 0));
+    boolean disableGcAfterWarmup = Jvm.getBoolean("jlbh.disableGcAfterWarmup", true);
     long gcAfterWarmupTimeoutMS = durationDefault("jlbh.gcAfterWarmupTimeoutMS", 10_000L, 1);
     @NotNull
     SKIP_FIRST_RUN skipFirstRun = SKIP_FIRST_RUN.NOT_SET;
@@ -174,7 +174,7 @@ public class JLBHOptions {
     /**
      * Pause after warm-up GC completion and before the warmedUp callback and measurement.
      *
-     * @param pauseMS non-negative pause in ms; defaults to 100, zero disables only the pause
+     * @param pauseMS non-negative pause in ms; defaults to zero
      * @return Instance of the JLBHOptions to be used in the builder pattern.
      */
     @NotNull
@@ -187,10 +187,9 @@ public class JLBHOptions {
 
     /**
      * Request System.gc() after warm-up and await reclamation of a weak marker before
-     * the post-warm-up pause. Enabled by default. Disable explicitly for experiments
-     * that must retain warm-up garbage or JVMs that ignore explicit GC requests.
+     * the post-warm-up pause. Pass false to enable the request and wait.
      *
-     * @param disabled true to skip both request and wait; overrides jlbh.disableGcAfterWarmup (default false)
+     * @param disabled true to skip both request and wait; overrides jlbh.disableGcAfterWarmup (default true)
      * @return this options instance
      */
     public JLBHOptions disableGcAfterWarmup(boolean disabled) {

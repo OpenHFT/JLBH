@@ -55,7 +55,7 @@ public class WarmupGcProcess {
         JLBHOptions options = new JLBHOptions().warmUpIterations(10).iterations(10).runs(2)
                 .throughput(10_000).recordOSJitter(false).jlbhTask(task);
         if (Boolean.parseBoolean(args[2])) options.gcAfterWarmupTimeoutMS(500);
-        if (optOut) options.disableGcAfterWarmup(true);
+        options.disableGcAfterWarmup(optOut).pauseAfterWarmupMS(100);
         JLBH benchmark = new JLBH(options, output, result -> published[0]++);
         try {
             if (loopMode) {
