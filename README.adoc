@@ -75,7 +75,7 @@ Commonly used option methods include:
 
 * `.throughput(int)` - set target iterations per time unit
 * `.iterations(long)` - number of iterations to execute
-* `timeout(long)` aborts the benchmark if no samples are produced for the given number of milliseconds.
+* `timeout(long)` aborts a synchronous benchmark if issued work stops returning samples for the given number of milliseconds. The timeout reports how many issued samples are missing, including warm-up, and excludes future iterations.
 
 For a full list of configuration parameters see `src/main/java/net/openhft/chronicle/jlbh/JLBHOptions.java`.
 
@@ -89,6 +89,13 @@ JLBH can optionally track operating-system jitter by running a background thread
 This is useful when investigating latency spikes caused by kernel activity, but it incurs some overhead so it is enabled by default.
 Disable it via `recordOSJitter(false)` when you want to avoid the extra monitoring.
 The feature is listed in the requirements specification around lines 52 and 56 of `project-requirements.adoc`.
+
+=== Preserve offered deadlines
+
+For a synchronous paced run, use `accountForCoordinatedOmission(true).exactPacing(true)` with `JLBH.start()`.
+Each measurement window has its own origin. Each subsequent deadline advances by the interval supplied by the latency distributor.
+When a wake-up or progress print is late, overdue offers are delivered in order with their scheduled timestamps.
+Record dispatch separately to observe that delay. Existing timing configurations retain their pacing.
 
 === Adding custom probes
 
@@ -242,6 +249,14 @@ Override this with `warmUpIterations(int)` if needed.
 
 Configure the target rate using `throughput(int, TimeUnit)` and optionally a `LatencyDistributor` for bursty patterns.
 Start with your production rate and tune to study latency trade-offs.
+
+With coordinated omission accounting disabled, intervals above 2 ms sleep and then spin until
+the newly calculated deadline. They must not start early by spinning on the previous start time.
+If final result reporting throws, `start()` still stops its jitter monitor and releases its affinity reservation.
+`BenchmarkLifecycleBoundaryTest` covers these timing and cleanup contracts (FIX-292).
+An interrupted run also stops waiting for unfinished samples and does not begin another run.
+`InterruptedRunCleanupTest` checks interruption during task issuance, during sample drain and with the final sample;
+`start()` clears the interrupt as it finishes cleanup.
 
 == Licensing and Release Information
 
