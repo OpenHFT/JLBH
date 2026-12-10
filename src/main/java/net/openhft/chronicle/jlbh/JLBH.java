@@ -242,6 +242,8 @@ public class JLBH implements NanoSampler {
      * @throws IllegalStateException if the host lock is enabled and cannot be acquired in time
      */
     public void start() {
+        //! Preserve develop's exact-pacing precondition before acquiring the aggregate's host lease.
+        //! BenchmarkLifecycleBoundaryTest.exactPacingRejectsIncompatibleModesBeforeStarting covers rejection.
         if (jlbhOptions.exactPacing && !jlbhOptions.accountForCoordinatedOmission)
             throw new IllegalArgumentException("exactPacing requires accountForCoordinatedOmission(true)");
         this.testThread = Thread.currentThread();
@@ -465,17 +467,17 @@ public class JLBH implements NanoSampler {
         return warmupStart;
     }
 
-    private void issueTask(long start) {
-        if (jlbhOptions.timeout > 0)
-            issuedWithTimeout++;
-        jlbhOptions.jlbhTask.run(start);
-    }
-
     private void recordHostInfo(String phase, int run, AffinityReport.Source source, AffinityLock lock) {
         if (jlbhOptions.recordHostInfo) {
             printStream.println(HostSnapshot.capture().line(phase, run));
             printStream.println(AffinityReport.line(phase, run, source, lock));
         }
+    }
+
+    private void issueTask(long start) {
+        if (jlbhOptions.timeout > 0)
+            issuedWithTimeout++;
+        jlbhOptions.jlbhTask.run(start);
     }
 
     private void endOfAllRuns() {
@@ -566,43 +568,38 @@ public class JLBH implements NanoSampler {
     }
 
     /**
-     * Watchdog loop: every ten seconds, abort if neither the sample count nor the run count has
-     * changed for longer than {@link JLBHOptions#timeout(long)}. Progress is measured from when the
-     * watchdog starts, using {@link System#nanoTime()}. A change in either direction counts as
-     * progress because {@link #endOfRun(int, long, AffinityReport.Source, AffinityLock)} resets the sample count. Exits when
+     * Watchdog loop: abort when issued work has no sample progress for {@link JLBHOptions#timeout(long)}.
+     * Cumulative counters span warm-up and measurement, so per-run histogram resets cannot hide outstanding work. Exits when
      * interrupted by {@link #stopTimeoutChecker()}.
      */
     private void checkSampleTimeout() {
-        final long timeoutNs = TimeUnit.MILLISECONDS.toNanos(jlbhOptions.timeout);
-        int previousRuns = runsCompleted;
         long previousSampleCount = 0;
         long lastProgress = System.nanoTime();
-
+        long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(jlbhOptions.timeout);
         try {
             while (!Thread.currentThread().isInterrupted()) {
                 Thread.sleep(Math.min(10_000L, jlbhOptions.timeout));
-
-                final int runs = runsCompleted;
-                final long received = receivedWithTimeout;
-                final long issued = issuedWithTimeout;
-                final long now = System.nanoTime();
-                if (runs != previousRuns || received != previousSampleCount || received >= issued) {
-                    previousRuns = runs;
+                long received = receivedWithTimeout;
+                long issued = issuedWithTimeout;
+                if (received != previousSampleCount || received >= issued) {
                     previousSampleCount = received;
-                    lastProgress = now;
-                } else if (now - lastProgress >= timeoutNs) {
+                    lastProgress = System.nanoTime();
+                } else if (System.nanoTime() - lastProgress >= timeoutNanos) {
+                    //! Keep cumulative issued/received accounting from develop while serialising abort with
+                    //! stopTimeoutChecker: a completed run must not be interrupted by a late watchdog callback.
+                    //! InterruptedRunCleanupTest.timeoutReportsIssuedWorkWithoutCountingFutureRuns and
+                    //! BenchmarkLifecycleBoundaryTest exercise timeout accounting and normal completion.
                     synchronized (sampleTimeoutLock) {
-                        if (!sampleTimeoutStopped) {
-                            printStream.printf("Sample timed out. Missing %,d of %,d issued results (%,d received, including warm-up). Aborting test...%n",
-                                    issued - received, issued, received);
-                            abort();
-                        }
+                        if (sampleTimeoutStopped)
+                            return;
+                        printStream.printf("Sample timed out. Missing %,d of %,d issued results (%,d received, including warm-up). Aborting test...%n",
+                            issued - received, issued, received);
+                        abort();
                     }
                     return;
                 }
             }
-        } catch (InterruptedException e) {
-            // stopTimeoutChecker interrupts this dedicated thread; preserve the signal on exit.
+        } catch (InterruptedException finished) {
             Thread.currentThread().interrupt();
         }
     }
