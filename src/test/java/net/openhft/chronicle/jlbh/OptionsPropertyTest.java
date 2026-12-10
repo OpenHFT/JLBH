@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 public class OptionsPropertyTest {
     @Test void propertyDefaultsAndExplicitOverrides() throws Exception {
-        run("DEFAULT=false,100,10000");
+        run("DEFAULT=true,0,10000");
         run("DEFAULT=true,250,1234", "-Djlbh.disableGcAfterWarmup=true", "-Djlbh.pauseAfterWarmupMS=250", "-Djlbh.gcAfterWarmupTimeoutMS=1234");
         run("DEFAULT=false,0,10000", "-Djlbh.disableGcAfterWarmup=false", "-Djlbh.pauseAfterWarmupMS=0");
     }

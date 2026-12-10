@@ -82,6 +82,9 @@ public class JLBH implements NanoSampler {
     private final long length;
     // Todo: Remove all concurrent constructs such as volatile and AtomicBoolean
     private volatile long noResultsReturned;
+    // Cumulative across warm-up and measurement so histogram resets cannot hide outstanding work.
+    private volatile long issuedWithTimeout;
+    private volatile long receivedWithTimeout;
     //Use non-atomic when so thread synchronisation is necessary
     private boolean warmedUp;
     private volatile boolean warmupSchedulingComplete;
@@ -222,6 +225,8 @@ public class JLBH implements NanoSampler {
      * the result consumer.</p>
      */
     public void start() {
+        if (jlbhOptions.exactPacing && !jlbhOptions.accountForCoordinatedOmission)
+            throw new IllegalArgumentException("exactPacing requires accountForCoordinatedOmission(true)");
         this.testThread = Thread.currentThread();
         startTimeoutCheckerIfRequired();
         try {
@@ -254,7 +259,8 @@ public class JLBH implements NanoSampler {
                     if (i % 16 == 0 && i % mod == 0 && startTimeNs > lastPrint + length) {
                         System.out.printf("... run %,d out of %,d%n", i, iterations);
                         lastPrint = startTimeNs;
-                        startTimeNs = System.nanoTime();
+                        if (!jlbhOptions.exactPacing)
+                            startTimeNs = System.nanoTime();
                     }
 
                     if (i == 0 && run == 0) {
@@ -263,46 +269,18 @@ public class JLBH implements NanoSampler {
                         runStart = System.currentTimeMillis();
                         startTimeNs = System.nanoTime();
 
-                    } else {
+                    } else if (i > 0 || !jlbhOptions.exactPacing) {
                         final long latencyBetweenTasks = latencyDistributor.apply(this.latencyBetweenTasks);
-                        if (jlbhOptions.accountForCoordinatedOmission) {
-                            startTimeNs += latencyBetweenTasks;
-                            final long now = System.nanoTime();
-                            if (now < startTimeNs) {
-                                long millis = (startTimeNs - now) / 1000000 - 2;
-                                if (millis > 0) {
-                                    Jvm.pause(millis);
-                                }
-                                // account for jitter in Thread.sleep() and wait until a fixed point in time
-                                startTimeNs = busyWaitUntil(startTimeNs);
-                            }
-
-                        } else {
-                            if (latencyBetweenTasks > 2e6) {
-                                long end = System.nanoTime() + latencyBetweenTasks;
-                                Jvm.pause(latencyBetweenTasks / 1_000_000 - 1);
-                                // account for jitter in Thread.sleep() and wait until a fixed point in time
-                                startTimeNs = busyWaitUntil(startTimeNs);
-
-                            } else {
-                                startTimeNs += latencyBetweenTasks - 14;
-                                long nowNS = System.nanoTime();
-                                if (startTimeNs < nowNS + TIME_CALL_NANO_TIME) {
-                                    startTimeNs = nowNS;
-                                } else {
-                                    // account for jitter in Thread.sleep() and wait until a fixed point in time
-                                    startTimeNs = busyWaitUntil(startTimeNs);
-                                }
-                            }
-                        }
+                        startTimeNs = nextTaskStartTime(startTimeNs, latencyBetweenTasks);
                     }
 
                     if ((interruptCheckThrottle = (interruptCheckThrottle + 1) & interruptCheckThrottleMask) == 0
                             && testThread.isInterrupted()) {
+                        abortTestRun.set(true);
                         break;
                     }
 
-                    jlbhOptions.jlbhTask.run(startTimeNs);
+                    issueTask(startTimeNs);
                 }
 
                 endOfRun(run, runStart);
@@ -310,17 +288,42 @@ public class JLBH implements NanoSampler {
         } finally {
             // no timeout abort while results are reported or after start() returns
             stopTimeoutChecker();
-            if (measurementStarted)
-                endOfAllRuns();
-
-            osJitterMonitor.terminate();
-            //noinspection ResultOfMethodCallIgnored
-            Thread.interrupted(); // Reset thread interrupted status.
-            Jvm.pause(5);
-            if (lock != null)
-                lock.release();
-            Jvm.pause(5);
+            try {
+                if (measurementStarted)
+                    endOfAllRuns();
+            } finally {
+                osJitterMonitor.terminate();
+                //noinspection ResultOfMethodCallIgnored
+                Thread.interrupted(); // Reset thread interrupted status.
+                Jvm.pause(5);
+                if (lock != null)
+                    lock.release();
+                Jvm.pause(5);
+            }
         }
+    }
+
+    // Keep pacing decisions outside the iteration loop so both timing modes have explicit deadlines.
+    private long nextTaskStartTime(long previousStart, long interval) {
+        if (jlbhOptions.accountForCoordinatedOmission) {
+            long deadline = previousStart + interval;
+            long now = System.nanoTime();
+            if (now >= deadline)
+                return deadline;
+            long millis = (deadline - now) / 1_000_000 - 2;
+            if (millis > 0)
+                Jvm.pause(millis);
+            long actual = busyWaitUntil(deadline);
+            return jlbhOptions.exactPacing ? deadline : actual;
+        }
+        if (interval > 2_000_000) {
+            long deadline = System.nanoTime() + interval;
+            Jvm.pause(interval / 1_000_000 - 1);
+            return busyWaitUntil(deadline);
+        }
+        long deadline = previousStart + interval - 14;
+        long now = System.nanoTime();
+        return deadline < now + TIME_CALL_NANO_TIME ? now : busyWaitUntil(deadline);
     }
 
     /**
@@ -413,10 +416,16 @@ public class JLBH implements NanoSampler {
     private long warmup() {
         long warmupStart = System.currentTimeMillis();
         for (int i = 0; i < jlbhOptions.warmUpIterations; i++) {
-            jlbhOptions.jlbhTask.run(System.nanoTime());
+            issueTask(System.nanoTime());
         }
         warmupSchedulingComplete = true;
         return warmupStart;
+    }
+
+    private void issueTask(long start) {
+        if (jlbhOptions.timeout > 0)
+            issuedWithTimeout++;
+        jlbhOptions.jlbhTask.run(start);
     }
 
     private void endOfAllRuns() {
@@ -455,8 +464,13 @@ public class JLBH implements NanoSampler {
     @SuppressWarnings("java:S3078")
     private void endOfRun(int run, long runStart) {
         while (!abortTestRun.get() && endToEndHistogram.totalCount() < jlbhOptions.iterations) {
+            if (Thread.currentThread().isInterrupted())
+                break;
             Thread.yield();
         }
+        // Also stop subsequent runs if interruption arrived with the final sample.
+        if (Thread.currentThread().isInterrupted())
+            abortTestRun.set(true);
 
         long totalRunTime = System.currentTimeMillis() - runStart;
 
@@ -510,24 +524,26 @@ public class JLBH implements NanoSampler {
     private void checkSampleTimeout() {
         final long timeoutNs = TimeUnit.MILLISECONDS.toNanos(jlbhOptions.timeout);
         int previousRuns = runsCompleted;
-        long previousSampleCount = noResultsReturned;
-        long previousProgressNs = System.nanoTime();
+        long previousSampleCount = 0;
+        long lastProgress = System.nanoTime();
 
         try {
-            while (true) {
-                Thread.sleep(TimeUnit.SECONDS.toMillis(10));
+            while (!Thread.currentThread().isInterrupted()) {
+                Thread.sleep(Math.min(10_000L, jlbhOptions.timeout));
 
                 final int runs = runsCompleted;
-                final long sampleCount = noResultsReturned;
+                final long received = receivedWithTimeout;
+                final long issued = issuedWithTimeout;
                 final long now = System.nanoTime();
-                if (runs != previousRuns || sampleCount != previousSampleCount) {
+                if (runs != previousRuns || received != previousSampleCount || received >= issued) {
                     previousRuns = runs;
-                    previousSampleCount = sampleCount;
-                    previousProgressNs = now;
-                } else if (now - previousProgressNs > timeoutNs) {
+                    previousSampleCount = received;
+                    lastProgress = now;
+                } else if (now - lastProgress >= timeoutNs) {
                     synchronized (sampleTimeoutLock) {
                         if (!sampleTimeoutStopped) {
-                            printStream.println("Sample timed out. Aborting test...");
+                            printStream.printf("Sample timed out. Missing %,d of %,d issued results (%,d received, including warm-up). Aborting test...%n",
+                                    issued - received, issued, received);
                             abort();
                         }
                     }
@@ -550,6 +566,8 @@ public class JLBH implements NanoSampler {
      * @throws UnsupportedOperationException if coordinated omission accounting is disabled
      */
     public void eventLoopHandler(@NotNull EventLoop eventLoop) {
+        if (jlbhOptions.exactPacing)
+            throw new IllegalArgumentException("exactPacing is supported by JLBH.start() only");
         if (!jlbhOptions.accountForCoordinatedOmission)
             throw new UnsupportedOperationException();
         boolean failed = true;
@@ -735,6 +753,8 @@ public class JLBH implements NanoSampler {
      * @param durationNs latency in nanoseconds
      */
     public void sample(long durationNs) {
+        if (jlbhOptions.timeout > 0)
+            receivedWithTimeout++;
         noResultsReturned++;
         if (noResultsReturned < jlbhOptions.warmUpIterations && !warmedUp) {
             endToEndHistogram.sample(durationNs);

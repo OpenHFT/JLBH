@@ -39,8 +39,8 @@ Before any measurements are formally recorded, the harness executes a warm-up ph
 ** The primary goal is to allow the Java Virtual Machine (JVM) to perform Just-In-Time (JIT) compilation and optimize the benchmarked code paths.
 ** It also helps in bringing caches to a "warm" state and letting the system reach a more stable performance profile.
 * **Sample Discarding**: Latency samples generated during the warmup phase are usually recorded into the histograms but are *not* part of the final reported results. The histograms are reset after this phase.
-* **GC Preparation**: By default, request `System.gc()` after warm-up and await the supported completion evidence described below. Disable only with `disableGcAfterWarmup(true)`.
-* **Settling Pause**: Wait `pauseAfterWarmupMS` after GC completion (100 ms by default; zero disables only this pause).
+* **GC Preparation**: With `disableGcAfterWarmup(false)`, request `System.gc()` after warm-up and await marker reclamation.
+* **Settling Pause**: With a positive `pauseAfterWarmupMS`, wait that duration after any GC preparation.
 * **Task Notification**: Invoke `JLBHTask.warmedUp()` after preparation and before measured iterations.
 
 == 3. Execution (Measurement Runs)
@@ -88,16 +88,16 @@ The final phase ensures that any resources are properly released:
 
 == Post-warm-up GC and settling delay (JLBH-4)
 
-By default JLBH finishes scheduling warm-up work and waits for its samples,
+When GC preparation is enabled, JLBH finishes scheduling warm-up work and waits for its samples,
 requests `System.gc()`, observes reclamation of a post-warm-up weak marker, then waits
-`pauseAfterWarmupMS` (now 100 ms). The existing `warmedUp()` callback follows;
+the configured `pauseAfterWarmupMS` (zero by default). The existing `warmedUp()` callback follows;
 measured timing begins afterwards. GC is requested once per benchmark, not once
 per measured run. Both direct and event-loop execution use this order. The loop
 is not given a measurement handler until the gate succeeds.
 
-Set `disableGcAfterWarmup(true)` to skip the request and wait explicitly. This does not
-disable the 100 ms pause. Set `pauseAfterWarmupMS(0)` to disable just the pause;
-setting both restores the former no-GC/no-pause preparation. Negative pause values
+By default, measurement requires neither an explicit collection nor a settling pause.
+Use `disableGcAfterWarmup(false)` to enable collection and set
+`pauseAfterWarmupMS(100)` independently for a 100 ms settling pause. Negative pause values
 are rejected. Keep allocations in the later `warmedUp()` callback in mind: this
 change does not collect objects allocated after the GC gate.
 
@@ -132,9 +132,9 @@ Each options instance reads these defaults through Chronicle Core's `Jvm` helper
 [cols="2,1,2",options="header"]
 |===
 |System property |Unset default |Reader
-|`jlbh.disableGcAfterWarmup` |false (GC enabled) |`Jvm.getBoolean`
+|`jlbh.disableGcAfterWarmup` |true (GC disabled) |`Jvm.getBoolean`
 |`jlbh.gcAfterWarmupTimeoutMS` |10000 ms |`Jvm.getLong`
-|`jlbh.pauseAfterWarmupMS` |100 ms |`Jvm.getLong`
+|`jlbh.pauseAfterWarmupMS` |0 ms |`Jvm.getLong`
 |===
 
 `disableGcAfterWarmup(true)` opts out of GC and its completion wait, leaving the

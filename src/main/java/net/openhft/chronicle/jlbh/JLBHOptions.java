@@ -23,15 +23,16 @@ public class JLBHOptions {
 
     TimeUnit throughputTimeUnit = TimeUnit.SECONDS;
     boolean accountForCoordinatedOmission = true;
+    boolean exactPacing;
     int recordJitterGreaterThanNs = 1_000;
     boolean recordOSJitter = true;
     int warmUpIterations = Jvm.compileThreshold() * 6 / 5;
     int runs = 3;
     long iterations = 100_000;
     JLBHTask jlbhTask;
-    int pauseAfterWarmupMS = Math.toIntExact(durationDefault("jlbh.pauseAfterWarmupMS", 100L, 0));
+    int pauseAfterWarmupMS = Math.toIntExact(durationDefault("jlbh.pauseAfterWarmupMS", 0L, 0));
     boolean disableTailLatencyAdvisory = Jvm.getBoolean("jlbh.disableTailLatencyAdvisory");
-    boolean disableGcAfterWarmup = Jvm.getBoolean("jlbh.disableGcAfterWarmup");
+    boolean disableGcAfterWarmup = Jvm.getBoolean("jlbh.disableGcAfterWarmup", true);
     long gcAfterWarmupTimeoutMS = durationDefault("jlbh.gcAfterWarmupTimeoutMS", 10_000L, 1);
     @NotNull
     SKIP_FIRST_RUN skipFirstRun = SKIP_FIRST_RUN.NOT_SET;
@@ -94,6 +95,18 @@ public class JLBHOptions {
     @NotNull
     public JLBHOptions accountForCoordinatedOmission(boolean accountForCoordinatedOmission) {
         this.accountForCoordinatedOmission = accountForCoordinatedOmission;
+        return this;
+    }
+
+    /**
+     * Keep the offered deadlines on the original schedule for each measured run.
+     * Each interval from the latency distributor is added to the previous deadline.
+     * Late offers are issued in order with their original timestamps. Defaults to false.
+     * Supported by {@link JLBH#start()} with coordinated-omission accounting enabled.
+     */
+    @NotNull
+    public JLBHOptions exactPacing(boolean enabled) {
+        exactPacing = enabled;
         return this;
     }
 
@@ -185,7 +198,7 @@ public class JLBHOptions {
     /**
      * Pause after warm-up GC completion and before the warmedUp callback and measurement.
      *
-     * @param pauseMS non-negative pause in ms; defaults to 100, zero disables only the pause
+     * @param pauseMS non-negative pause in ms; defaults to zero
      * @return Instance of the JLBHOptions to be used in the builder pattern.
      */
     @NotNull
@@ -198,10 +211,9 @@ public class JLBHOptions {
 
     /**
      * Request System.gc() after warm-up and await reclamation of a weak marker before
-     * the post-warm-up pause. Enabled by default. Disable explicitly for experiments
-     * that must retain warm-up garbage or JVMs that ignore explicit GC requests.
+     * the post-warm-up pause. Pass false to enable the request and wait.
      *
-     * @param disabled true to skip both request and wait; overrides jlbh.disableGcAfterWarmup (default false)
+     * @param disabled true to skip both request and wait; overrides jlbh.disableGcAfterWarmup (default true)
      * @return this options instance
      */
     public JLBHOptions disableGcAfterWarmup(boolean disabled) {
@@ -297,6 +309,7 @@ public class JLBHOptions {
         sb.append(", disableGcAfterWarmup=").append(disableGcAfterWarmup);
         sb.append(", gcAfterWarmupTimeoutMS=").append(gcAfterWarmupTimeoutMS);
         sb.append(", accountForCoordinatedOmission=").append(accountForCoordinatedOmission);
+        if (exactPacing) sb.append(", exactPacing=true");
         sb.append(", skipFirstRun=").append(skipFirstRun);
         sb.append(", recordOSJitter=").append(recordOSJitter);
         sb.append(", recordJitterGreaterThanNs=").append(recordJitterGreaterThanNs);
