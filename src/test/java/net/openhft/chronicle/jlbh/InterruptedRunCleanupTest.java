@@ -13,6 +13,35 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class InterruptedRunCleanupTest {
+    @org.junit.jupiter.api.Test
+    void timeoutReportsIssuedWorkWithoutCountingFutureRuns() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        JLBHTask task = new JLBHTask() {
+            JLBH harness;
+            public void init(JLBH value) { harness = value; }
+            public void run(long start) {
+                if (calls.incrementAndGet() <= 3) harness.sample(100);
+            }
+        };
+        JLBHOptions options = new JLBHOptions().warmUpIterations(1).iterations(5).runs(2)
+                .timeout(100).throughput(1_000_000).recordOSJitter(false).jlbhTask(task);
+        options.acquireLock = () -> null;
+        ByteArrayOutputStream log = new ByteArrayOutputStream();
+        try (PrintStream output = new PrintStream(log)) {
+            JLBH harness = new JLBH(options, output, null);
+            FutureTask<Void> work = new FutureTask<>(() -> { harness.start(); return null; });
+            Thread thread = new Thread(work);
+            thread.start();
+            try {
+                work.get(5, TimeUnit.SECONDS);
+                assertTrue(log.toString("UTF-8").contains("Missing 3 of 6 issued results (3 received, including warm-up)"));
+            } finally {
+                if (thread.isAlive()) harness.abort();
+                thread.join(5000);
+            }
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {0, 1, 2})
     void interruptionStopsIssuingAndDrainingSamples(int mode) throws Exception {
