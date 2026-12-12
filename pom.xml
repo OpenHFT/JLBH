@@ -136,6 +136,58 @@
 
     <profiles>
         <profile>
+            <id>pr-affinity</id>
+            <activation>
+                <property>
+                    <name>chronicle.pr.affinity</name>
+                </property>
+            </activation>
+            <dependencyManagement>
+                <dependencies>
+                    <dependency>
+                        <groupId>net.openhft</groupId>
+                        <artifactId>affinity</artifactId>
+                        <version>${chronicle.pr.affinity}</version>
+                    </dependency>
+                </dependencies>
+            </dependencyManagement>
+            <repositories>
+                <repository>
+                    <id>chronicle-enterprise-snapshots</id>
+                    <url>https://nexus.chronicle.software/content/repositories/snapshots</url>
+                    <releases><enabled>false</enabled></releases>
+                    <snapshots><enabled>true</enabled></snapshots>
+                </repository>
+            </repositories>
+        </profile>
+        <profile>
+            <id>pr-dependencies</id>
+            <activation>
+                <property>
+                    <name>chronicle.pr.dependencies</name>
+                </property>
+            </activation>
+            <dependencyManagement>
+                <dependencies>
+                    <dependency>
+                        <groupId>net.openhft</groupId>
+                        <artifactId>chronicle-bom</artifactId>
+                        <version>${chronicle.pr.dependencies}</version>
+                        <type>pom</type>
+                        <scope>import</scope>
+                    </dependency>
+                </dependencies>
+            </dependencyManagement>
+            <repositories>
+                <repository>
+                    <id>chronicle-enterprise-snapshots</id>
+                    <url>https://nexus.chronicle.software/content/repositories/snapshots</url>
+                    <releases><enabled>false</enabled></releases>
+                    <snapshots><enabled>true</enabled></snapshots>
+                </repository>
+            </repositories>
+        </profile>
+        <profile>
             <id>enforce-release-8</id>
             <activation>
                 <jdk>[9,)</jdk>
