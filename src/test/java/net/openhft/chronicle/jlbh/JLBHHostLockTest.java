@@ -273,7 +273,9 @@ class JLBHHostLockTest {
     }
 
     private static JLBHOptions options(JLBHTask task) {
+        // Host lock ownership is independent of explicit GC support on the test VM.
         return new JLBHOptions()
+                .disableGcAfterWarmup(true)
                 .warmUpIterations(1_000)
                 .iterations(1_000)
                 .throughput(100_000)
