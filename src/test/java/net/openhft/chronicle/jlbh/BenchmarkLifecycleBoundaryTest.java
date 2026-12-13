@@ -142,7 +142,7 @@ class BenchmarkLifecycleBoundaryTest {
         try {
             assertSame(failure, assertThrows(IllegalStateException.class, harness::start));
             monitor.join(2000);
-            assertFalse(monitor.isAlive(), "failed reporting must not leave the jitter thread spinning");
+            assertFalse(monitor.isAlive(), "failed reporting left jitter thread in " + java.util.Arrays.toString(monitor.getStackTrace()));
         } finally {
             Method terminate = monitor.getClass().getDeclaredMethod("terminate");
             terminate.setAccessible(true);
