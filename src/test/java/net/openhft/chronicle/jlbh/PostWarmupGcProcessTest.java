@@ -58,7 +58,14 @@ class PostWarmupGcProcessTest {
 
     @Test
     void concurrentG1AlsoReclaimsTheMarker() throws Exception {
-        String output = run(0, false, false, "-XX:+UseG1GC", "-XX:+ExplicitGCInvokesConcurrent");
+        // With a small initial heap on JDK 17 the concurrent-start pause can fill
+        // survivor space and retain the weak marker through this collection.
+        // Give this positive control room for the live startup objects. Still
+        // require one request, observed reclamation and all measured samples.
+        String output = run(0, false, false, "-XX:+UseG1GC", "-XX:+ExplicitGCInvokesConcurrent",
+                "-XX:SurvivorRatio=2");
+        assertEquals(1, output.split("Requesting post-warmup", -1).length - 1, output);
+        assertTrue(output.contains("Post-warmup GC marker reclamation observed"), output);
         assertTrue(output.contains("MEASURED=20"), output);
     }
 
