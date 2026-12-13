@@ -85,6 +85,8 @@ public class JLBHDeterministicFixtures {
                 .replaceAll("Warm up complete \\(\\d+ iterations took .+s\\)", "Warm up complete ...")
                 .replaceAll("OS Jitter .+", "OS Jitter ...")
                 .replaceAll("Run time: .+s,", "Run time: ...s,")
+                // Core's histogram uses the locale decimal separator. Leave grouped counts, e.g. (9,000), intact.
+                .replaceAll("(?<= )([0-9]+),([0-9]+)(?= |$|[\\r\\n])", "$1.$2")
                 .replaceAll("Complete: \\d+", "")
                 .replaceAll("\r", "");
     }
