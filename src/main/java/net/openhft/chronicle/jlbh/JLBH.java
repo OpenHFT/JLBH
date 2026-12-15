@@ -22,6 +22,7 @@ import java.util.*;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -83,8 +84,8 @@ public class JLBH implements NanoSampler {
     // Todo: Remove all concurrent constructs such as volatile and AtomicBoolean
     private volatile long noResultsReturned;
     // Cumulative across warm-up and measurement so histogram resets cannot hide outstanding work.
-    private volatile long issuedWithTimeout;
-    private volatile long receivedWithTimeout;
+    private final AtomicLong issuedWithTimeout = new AtomicLong();
+    private final AtomicLong receivedWithTimeout = new AtomicLong();
     //Use non-atomic when so thread synchronisation is necessary
     private boolean warmedUp;
     private volatile Thread testThread;
@@ -424,7 +425,7 @@ public class JLBH implements NanoSampler {
 
     private void issueTask(long start) {
         if (jlbhOptions.timeout > 0)
-            issuedWithTimeout++;
+            issuedWithTimeout.incrementAndGet();
         jlbhOptions.jlbhTask.run(start);
     }
 
@@ -528,8 +529,8 @@ public class JLBH implements NanoSampler {
                 Thread.sleep(Math.min(10_000L, jlbhOptions.timeout));
 
                 final int runs = runsCompleted;
-                final long received = receivedWithTimeout;
-                final long issued = issuedWithTimeout;
+                final long received = receivedWithTimeout.get();
+                final long issued = issuedWithTimeout.get();
                 final long now = System.nanoTime();
                 if (runs != previousRuns || received != previousSampleCount || received >= issued) {
                     previousRuns = runs;
@@ -743,7 +744,7 @@ public class JLBH implements NanoSampler {
      */
     public void sample(long durationNs) {
         if (jlbhOptions.timeout > 0)
-            receivedWithTimeout++;
+            receivedWithTimeout.incrementAndGet();
         noResultsReturned++;
         if (noResultsReturned < jlbhOptions.warmUpIterations && !warmedUp) {
             endToEndHistogram.sample(durationNs);
