@@ -88,7 +88,13 @@ final class AffinityReport {
 
     // The managed Affinity release predates the owner API. Resolve it once, only for enabled reports.
     private static final class OwnerApi {
-        final Method onHandle, onThread, cpu, pid, tid, acquiredAt, ownerSince;
+        final Method onHandle;
+        final Method onThread;
+        final Method cpu;
+        final Method pid;
+        final Method tid;
+        final Method acquiredAt;
+        final Method ownerSince;
 
         private OwnerApi() throws ReflectiveOperationException {
             Class<?> type = Class.forName("net.openhft.affinity.ReservationOwner", false, AffinityLock.class.getClassLoader());
