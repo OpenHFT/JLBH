@@ -82,7 +82,7 @@ public class JLBH implements NanoSampler {
     private final long mod;
     private final long length;
     // Todo: Remove all concurrent constructs such as volatile and AtomicBoolean
-    private volatile long noResultsReturned;
+    private final AtomicLong noResultsReturned = new AtomicLong();
     // Cumulative across warm-up and measurement so histogram resets cannot hide outstanding work.
     private final AtomicLong issuedWithTimeout = new AtomicLong();
     private final AtomicLong receivedWithTimeout = new AtomicLong();
@@ -376,7 +376,7 @@ public class JLBH implements NanoSampler {
     private void waitForWarmupToComplete(long warmupStart) {
         while (!warmUpComplete.get()) {
             Jvm.pause(500);
-            printStream.println("Complete: " + noResultsReturned);
+            printStream.println("Complete: " + noResultsReturned.get());
             if (testThread.isInterrupted()) {
                 return;
             }
@@ -504,7 +504,7 @@ public class JLBH implements NanoSampler {
 
         jlbhOptions.jlbhTask.runComplete();
 
-        noResultsReturned = 0;
+        noResultsReturned.set(0);
         runsCompleted++;
         additionHistograms.values().forEach(Histogram::reset);
         endToEndHistogram.reset();
@@ -745,12 +745,12 @@ public class JLBH implements NanoSampler {
     public void sample(long durationNs) {
         if (jlbhOptions.timeout > 0)
             receivedWithTimeout.incrementAndGet();
-        noResultsReturned++;
-        if (noResultsReturned < jlbhOptions.warmUpIterations && !warmedUp) {
+        final long results = noResultsReturned.incrementAndGet();
+        if (results < jlbhOptions.warmUpIterations && !warmedUp) {
             endToEndHistogram.sample(durationNs);
             return;
         }
-        if (noResultsReturned == jlbhOptions.warmUpIterations && !warmedUp) {
+        if (results == jlbhOptions.warmUpIterations && !warmedUp) {
             warmedUp = true;
             endToEndHistogram.reset();
             if (!additionHistograms.isEmpty()) {
