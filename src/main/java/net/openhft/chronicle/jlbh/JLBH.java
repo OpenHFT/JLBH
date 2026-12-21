@@ -377,10 +377,18 @@ public class JLBH implements NanoSampler {
     }
 
     private void waitForWarmupToComplete(long warmupStart) {
+        waitForWarmupToComplete(warmupStart, null);
+    }
+
+    private void waitForWarmupToComplete(long warmupStart, @Nullable EventLoop eventLoop) {
         while (!warmUpComplete.get() || !warmupSchedulingComplete) {
-            Jvm.pause(500);
+            Jvm.pause(100);
             printStream.println("Complete: " + noResultsReturned);
-            if (testThread.isInterrupted()) {
+            final Thread worker = testThread;
+            if (abortTestRun.get()
+                    || Thread.currentThread().isInterrupted()
+                    || (worker != null && worker.isInterrupted())
+                    || (eventLoop != null && (eventLoop.isStopped() || eventLoop.isClosed()))) {
                 return;
             }
         }
@@ -560,22 +568,55 @@ public class JLBH implements NanoSampler {
      * @param eventLoop the loop to attach the JLBH handlers to
      * @throws UnsupportedOperationException if coordinated omission accounting is disabled
      */
+    private void cleanupEventLoopResources() {
+        Throwable first = null;
+        try {
+            stopTimeoutChecker();
+        } catch (Throwable t) {
+            first = t;
+        }
+        try {
+            osJitterMonitor.terminate();
+        } catch (Throwable t) {
+            if (first == null)
+                first = t;
+            else
+                first.addSuppressed(t);
+        }
+        if (first != null)
+            throw Jvm.rethrow(first);
+    }
+
     public void eventLoopHandler(@NotNull EventLoop eventLoop) {
         if (jlbhOptions.exactPacing)
             throw new IllegalArgumentException("exactPacing is supported by JLBH.start() only");
         if (!jlbhOptions.accountForCoordinatedOmission)
             throw new UnsupportedOperationException();
-        boolean failed = true;
+        startTimeoutCheckerIfRequired();
+        boolean handedToEventLoop = false;
+        Throwable primary = null;
         try {
             initStartOSJitterMonitor();
             eventLoop.addHandler(new WarmupHandler());
             Jvm.pause(100);
-            waitForWarmupToComplete(System.currentTimeMillis());
+            waitForWarmupToComplete(System.currentTimeMillis(), eventLoop);
+            if (abortTestRun.get() || Thread.currentThread().isInterrupted()
+                    || eventLoop.isStopped() || eventLoop.isClosed())
+                throw new IllegalStateException("Benchmark aborted or timed out before warm-up completed");
             eventLoop.addHandler(new JLBHEventHandler());
-            failed = false;
+            handedToEventLoop = true;
+        } catch (Throwable t) {
+            primary = t;
+            throw t;
         } finally {
-            if (failed)
-                osJitterMonitor.terminate();
+            if (!handedToEventLoop) {
+                try {
+                    cleanupEventLoopResources();
+                } catch (Throwable cleanupFailure) {
+                    if (primary != null) primary.addSuppressed(cleanupFailure);
+                    else throw Jvm.rethrow(cleanupFailure);
+                }
+            }
         }
     }
 
@@ -879,6 +920,7 @@ public class JLBH implements NanoSampler {
         private long runStart;
         private long nextInvokeTime;
         private boolean waitingForEndOfRun = false;
+        private boolean completed = false;
         private long lastPrint;
 
         JLBHEventHandler() {
@@ -920,13 +962,17 @@ public class JLBH implements NanoSampler {
          */
         @Override
         public boolean action() throws InvalidEventHandlerException {
+            if (completed || abortTestRun.get()) {
+                cleanupEventLoopResources();
+                throw new InvalidEventHandlerException("completed or aborted");
+            }
             boolean busy = false;
             final long iterations = jlbhOptions.iterations;
 
             if (!waitingForEndOfRun) {
                 long now = System.nanoTime();
                 if (now >= nextInvokeTime) {
-                    jlbhOptions.jlbhTask.run(nextInvokeTime);
+                    issueTask(nextInvokeTime);
                     nextInvokeTime += latencyBetweenTasks;
                     ++iteration;
                     busy = true;
@@ -950,13 +996,28 @@ public class JLBH implements NanoSampler {
                     resetTime();
                     waitingForEndOfRun = false;
                     if (run == jlbhOptions.runs) {
-                        endOfAllRuns();
+                        completed = true;
+                        try {
+                            stopTimeoutChecker();
+                            endOfAllRuns();
+                        } finally {
+                            cleanupEventLoopResources();
+                        }
                         throw new InvalidEventHandlerException();
                     }
                 }
             }
 
+            if (abortTestRun.get()) {
+                cleanupEventLoopResources();
+                throw new InvalidEventHandlerException("aborted");
+            }
             return busy;
+        }
+
+        @Override
+        public void loopFinished() {
+            cleanupEventLoopResources();
         }
     }
 
@@ -973,12 +1034,12 @@ public class JLBH implements NanoSampler {
 
         @Override
         public boolean action() throws InvalidEventHandlerException {
-            if (iteration >= jlbhOptions.warmUpIterations) {
-                warmupSchedulingComplete = true;
+            if (abortTestRun.get() || iteration >= jlbhOptions.warmUpIterations) {
+                warmupSchedulingComplete = !abortTestRun.get();
                 throw InvalidEventHandlerException.reusable();
             }
 
-            jlbhOptions.jlbhTask.run(System.nanoTime());
+            issueTask(System.nanoTime());
             ++iteration;
             return true;
         }
@@ -991,6 +1052,12 @@ public class JLBH implements NanoSampler {
             // instance.  Storing it allows {@link #abort()} and interruption
             // checks to operate on the correct thread.
             testThread = Thread.currentThread();
+        }
+
+        @Override
+        public void loopFinished() {
+            if (!warmupSchedulingComplete)
+                abort();
         }
     }
 }
