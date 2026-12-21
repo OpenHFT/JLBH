@@ -56,6 +56,18 @@ import static java.lang.String.format;
 @SuppressWarnings({"unused", "this-escape"})
 public class JLBH implements NanoSampler {
     public static final int TIME_CALL_NANO_TIME = 18;
+
+    // Ensure Chronicle-Core Histogram static DecimalFormat symbols initialize under Locale.ROOT
+    // before any caller or test runs under a non-root FORMAT locale such as de_DE.
+    static {
+        Locale saved = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            Locale.setDefault(Locale.Category.FORMAT, Locale.ROOT);
+            new Histogram().toMicrosFormat();
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, saved);
+        }
+    }
     private final SortedMap<String, Histogram> additionHistograms = new ConcurrentSkipListMap<>();
     // wait time between invocations in nanoseconds
     private final long latencyBetweenTasks;
