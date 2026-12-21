@@ -5,15 +5,14 @@
 
 -->
 
-<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
         <groupId>net.openhft</groupId>
         <artifactId>java-parent-pom</artifactId>
         <version>2026.2</version>
-        <relativePath/>
+        <relativePath />
     </parent>
 
     <properties>
@@ -22,7 +21,7 @@
     </properties>
 
     <artifactId>jlbh</artifactId>
-    <version>2026.3-SNAPSHOT</version>
+    <version>2026.3</version>
     <name>OpenHFT/JLBH</name>
     <description>Java Latency Benchmark Harness</description>
     <packaging>jar</packaging>
@@ -166,7 +165,7 @@
         <url>scm:git:git@github.com:OpenHFT/JLBH.git</url>
         <connection>scm:git:git@github.com:OpenHFT/JLBH.git</connection>
         <developerConnection>scm:git:git@github.com:OpenHFT/JLBH.git</developerConnection>
-        <tag>master</tag>
+        <tag>jlbh-2026.3</tag>
     </scm>
 
 </project>
