@@ -16,6 +16,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 // The longest case starts four JVMs; each has a separate startup/exit budget.
 @Timeout(300)
@@ -33,6 +34,12 @@ class PostWarmupGcProcessTest {
             assertTrue(output.contains("MEASURED=20"), output);
             assertEquals(1, output.split("Requesting post-warmup", -1).length - 1, output);
         }
+    }
+
+    @Test
+    void zgcReclaimsMarkerBeforePauseAndMeasurement() throws Exception {
+        assumeTrue(supports("-XX:+UseZGC"), "this JVM does not offer ZGC as a product option");
+        waitsForRealGcBeforePauseAndMeasurement("-XX:+UseZGC");
     }
 
     @Test
@@ -67,6 +74,19 @@ class PostWarmupGcProcessTest {
         assertEquals(1, output.split("Requesting post-warmup", -1).length - 1, output);
         assertTrue(output.contains("Post-warmup GC marker reclamation observed"), output);
         assertTrue(output.contains("MEASURED=20"), output);
+    }
+
+    private static boolean supports(String flag) throws Exception {
+        Process process = new ProcessBuilder(
+                Paths.get(System.getProperty("java.home"), "bin", "java").toString(), flag, "-version")
+                .redirectErrorStream(true)
+                .start();
+        try {
+            assertTrue(process.waitFor(60, TimeUnit.SECONDS), "JVM did not report support for " + flag);
+            return process.exitValue() == 0;
+        } finally {
+            process.destroyForcibly();
+        }
     }
 
     private static String run(int expected, boolean eventLoop, boolean optOut, String... flags) throws Exception {
