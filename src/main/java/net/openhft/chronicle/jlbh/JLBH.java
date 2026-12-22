@@ -593,10 +593,12 @@ public class JLBH implements NanoSampler {
         if (!jlbhOptions.accountForCoordinatedOmission)
             throw new UnsupportedOperationException();
         startTimeoutCheckerIfRequired();
+        boolean warmupSubmitted = false;
         boolean handedToEventLoop = false;
         Throwable primary = null;
         try {
             initStartOSJitterMonitor();
+            warmupSubmitted = true;
             eventLoop.addHandler(new WarmupHandler());
             Jvm.pause(100);
             waitForWarmupToComplete(System.currentTimeMillis(), eventLoop);
@@ -610,6 +612,9 @@ public class JLBH implements NanoSampler {
             throw t;
         } finally {
             if (!handedToEventLoop) {
+                // the warm-up handler may still be on the loop; stop it from issuing more tasks
+                if (warmupSubmitted)
+                    abortTestRun.set(true);
                 try {
                     cleanupEventLoopResources();
                 } catch (Throwable cleanupFailure) {
@@ -1056,8 +1061,10 @@ public class JLBH implements NanoSampler {
 
         @Override
         public void loopFinished() {
+            // Only tell the waiting caller. Do not call abort(): it would interrupt this thread,
+            // which belongs to the caller's event loop and may run other handlers.
             if (!warmupSchedulingComplete)
-                abort();
+                abortTestRun.set(true);
         }
     }
 }
