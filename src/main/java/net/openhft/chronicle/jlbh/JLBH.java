@@ -22,6 +22,7 @@ import java.util.*;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -88,6 +89,7 @@ public class JLBH implements NanoSampler {
     //Use non-atomic when so thread synchronisation is necessary
     private boolean warmedUp;
     private volatile Thread testThread;
+    private volatile JLBHHostLock hostLease;
 
     /**
      * Creates a benchmark instance using the supplied options.  The provided
@@ -211,17 +213,42 @@ public class JLBH implements NanoSampler {
      * in preparation for the next run.
      * After the final run {@link #endOfAllRuns()} outputs the summary and calls
      * the result consumer.</p>
+     *
+     * <p>When {@link JLBHOptions#hostLock(boolean)} is enabled, the host lock is acquired first, before the
+     * sample timeout watchdog starts, and released after the run, including when the run throws.</p>
+     *
+     * @throws IllegalStateException if the host lock is enabled and cannot be acquired in time
      */
     public void start() {
         if (jlbhOptions.exactPacing && !jlbhOptions.accountForCoordinatedOmission)
             throw new IllegalArgumentException("exactPacing requires accountForCoordinatedOmission(true)");
         this.testThread = Thread.currentThread();
-        Thread timeoutChecker = startTimeoutCheckerIfRequired();
+        acquireHostLeaseIfEnabled();
         try {
-            runBenchmark();
+            Thread timeoutChecker = startTimeoutCheckerIfRequired();
+            try {
+                runBenchmark();
+            } finally {
+                if (timeoutChecker != null)
+                    timeoutChecker.interrupt();
+            }
         } finally {
-            if (timeoutChecker != null)
-                timeoutChecker.interrupt();
+            releaseHostLease();
+        }
+    }
+
+    private void acquireHostLeaseIfEnabled() {
+        if (jlbhOptions.hostLock)
+            hostLease = JLBHHostLock.acquire("JLBH " + jlbhOptions.jlbhTask.getClass().getName(),
+                    jlbhOptions.hostLockTimeoutMillis, printStream);
+    }
+
+    // may be called from any thread, more than once; the lease releases only once
+    private void releaseHostLease() {
+        JLBHHostLock lease = hostLease;
+        if (lease != null) {
+            hostLease = null;
+            lease.close();
         }
     }
 
@@ -341,8 +368,25 @@ public class JLBH implements NanoSampler {
     }
 
     private void waitForWarmupToComplete(long warmupStart) {
+        waitForWarmupToComplete(warmupStart, null);
+    }
+
+    private void checkLeaseHandover(@Nullable EventLoop loop) {
+        // Until the run handler takes ownership, no loopFinished callback can free the lease.
+        if (hostLease != null && loop != null && (loop.isStopped() || loop.isClosed()))
+            throw new IllegalStateException("Event loop stopped before host lease handover");
+    }
+
+    private void checkWarmupCaller(@Nullable EventLoop loop) {
+        checkLeaseHandover(loop);
+        if (hostLease != null && loop != null && Thread.currentThread().isInterrupted())
+            throw new IllegalStateException("Caller interrupted before host lease handover");
+    }
+
+    private void waitForWarmupToComplete(long warmupStart, @Nullable EventLoop loop) {
         while (!warmUpComplete.get()) {
             Jvm.pause(500);
+            checkWarmupCaller(loop);
             printStream.println("Complete: " + noResultsReturned);
             if (testThread.isInterrupted()) {
                 return;
@@ -369,6 +413,7 @@ public class JLBH implements NanoSampler {
     private void initStartOSJitterMonitor() {
         jlbhOptions.jlbhTask.init(this);
         if (jlbhOptions.recordOSJitter) {
+            osJitterMonitor.running.set(true);
             osJitterMonitor.setDaemon(true);
             osJitterMonitor.start();
         }
@@ -495,6 +540,11 @@ public class JLBH implements NanoSampler {
      * {@link EventLoop}. The warmup and benchmark handlers are registered with
      * the supplied event loop so that all work executes on that loop's thread.
      * The caller is expected to manage the lifecycle of the event loop itself.
+     * <p>
+     * When {@link JLBHOptions#hostLock(boolean)} is enabled, the host lock is
+     * acquired on the calling thread before {@link JLBHTask#init(JLBH)} and
+     * released on the event loop thread after the last run, or when the loop
+     * finishes the handler.
      *
      * @param eventLoop the loop to attach the JLBH handlers to
      * @throws UnsupportedOperationException if coordinated omission accounting is disabled
@@ -504,11 +554,47 @@ public class JLBH implements NanoSampler {
             throw new IllegalArgumentException("exactPacing is supported by JLBH.start() only");
         if (!jlbhOptions.accountForCoordinatedOmission)
             throw new UnsupportedOperationException();
-        initStartOSJitterMonitor();
-        eventLoop.addHandler(new WarmupHandler());
-        Jvm.pause(100);
-        waitForWarmupToComplete(System.currentTimeMillis());
-        eventLoop.addHandler(new JLBHEventHandler());
+        acquireHostLeaseIfEnabled();
+        WarmupHandler warmup = null;
+        boolean handedToEventLoop = false;
+        Throwable primary = null;
+        try {
+            initStartOSJitterMonitor();
+            warmup = new WarmupHandler();
+            eventLoop.addHandler(warmup);
+            Jvm.pause(100);
+            waitForWarmupToComplete(System.currentTimeMillis(), eventLoop);
+            checkWarmupCaller(eventLoop);
+            eventLoop.addHandler(new JLBHEventHandler());
+            checkLeaseHandover(eventLoop);
+            handedToEventLoop = true;
+        } catch (Throwable t) {
+            primary = t;
+            throw t;
+        } finally {
+            // otherwise the event loop thread releases the lease after the last run, or when the loop stops
+            if (!handedToEventLoop) {
+                // Stop issuing tasks without interrupting the shared event loop.
+                boolean deferRelease = warmup != null && warmup.cancelAndDeferReleaseIfRunning();
+                Throwable cleanupFailure = null;
+                try {
+                    osJitterMonitor.terminate();
+                } catch (Throwable t) {
+                    cleanupFailure = t;
+                }
+                try {
+                    if (!deferRelease)
+                        releaseHostLease();
+                } catch (Throwable t) {
+                    if (cleanupFailure == null) cleanupFailure = t;
+                    else cleanupFailure.addSuppressed(t);
+                }
+                if (cleanupFailure != null) {
+                    if (primary != null) primary.addSuppressed(cleanupFailure);
+                    else throw Jvm.rethrow(cleanupFailure);
+                }
+            }
+        }
     }
 
     private void consumeResults() {
@@ -743,7 +829,6 @@ public class JLBH implements NanoSampler {
          */
         @Override
         public void run() {
-            running.set(true);
 
             // make sure this thread is not bound by its parent.
             Affinity.setAffinity(AffinityLock.BASE_AFFINITY);
@@ -883,13 +968,30 @@ public class JLBH implements NanoSampler {
                     resetTime();
                     waitingForEndOfRun = false;
                     if (run == jlbhOptions.runs) {
-                        endOfAllRuns();
+                        try {
+                            endOfAllRuns();
+                        } finally {
+                            try {
+                                osJitterMonitor.terminate();
+                            } finally {
+                                releaseHostLease();
+                            }
+                        }
                         throw new InvalidEventHandlerException();
                     }
                 }
             }
 
             return busy;
+        }
+
+        @Override
+        public void loopFinished() {
+            try {
+                osJitterMonitor.terminate();
+            } finally {
+                releaseHostLease();
+            }
         }
     }
 
@@ -902,13 +1004,32 @@ public class JLBH implements NanoSampler {
      * from the event loop and allows the main benchmark handler to start.
      */
     private final class WarmupHandler implements EventHandler {
+        private static final int IDLE = 0, IN_TASK = 1, CANCELLED = 2;
+        private final AtomicInteger leaseState = hostLease == null ? null : new AtomicInteger(IDLE);
         private int iteration;
+
+        private boolean cancelAndDeferReleaseIfRunning() {
+            // A running callback owns the lease until it exits. Never block or interrupt the loop.
+            return leaseState != null && leaseState.getAndSet(CANCELLED) == IN_TASK;
+        }
 
         @Override
         public boolean action() throws InvalidEventHandlerException {
             if (iteration >= jlbhOptions.warmUpIterations)
                 throw InvalidEventHandlerException.reusable();
+            if (leaseState == null)
+                return issueWarmup();
+            if (!leaseState.compareAndSet(IDLE, IN_TASK))
+                throw InvalidEventHandlerException.reusable();
+            try {
+                return issueWarmup();
+            } finally {
+                if (!leaseState.compareAndSet(IN_TASK, IDLE))
+                    releaseHostLease();
+            }
+        }
 
+        private boolean issueWarmup() {
             jlbhOptions.jlbhTask.run(System.nanoTime());
             ++iteration;
             return true;
