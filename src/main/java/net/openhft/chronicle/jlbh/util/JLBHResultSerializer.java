@@ -29,7 +29,8 @@ import java.util.Optional;
  * Each row uses the final run. An absent percentile leaves an empty cell. A measured zero is written as 0.
  * Every row, including the header, ends with a trailing comma.
  * A probe name containing a comma, double quote, CR or LF is quoted as in
- * RFC 4180, with embedded quotes doubled, so each probe stays on one row.
+ * RFC 4180, with embedded quotes doubled, so each probe is one record.
+ * A name with an outer space, or a leading hash or apostrophe, is also quoted.
  * <p>
  * A typical usage pattern is to obtain the {@link JLBHResult} from a
  * {@code JLBHResultConsumer} and then call one of the {@code runResultToCSV}
@@ -177,7 +178,8 @@ public class JLBHResultSerializer {
 
     /**
      * Writes {@code text} as one CSV field. Text containing a comma, double quote, CR or LF
-     * is quoted as in RFC 4180, with each embedded quote doubled; other text is written as is.
+     * is quoted as in RFC 4180, with each embedded quote doubled. Text with an outer space, or a leading
+     * hash or apostrophe, is also quoted. Other text is written as is.
      */
     private static void writeCsvText(Writer pw, String text) throws IOException {
         if (!needsQuoting(text)) {
@@ -195,6 +197,13 @@ public class JLBHResultSerializer {
     }
 
     private static boolean needsQuoting(String text) {
+        if (text.isEmpty())
+            return false;
+        char first = text.charAt(0);
+        // Readers can trim outer spaces, skip a leading hash as a comment or treat an apostrophe as a quote.
+        if (first == '#' || first == '\'' || Character.isWhitespace(first)
+                || Character.isWhitespace(text.charAt(text.length() - 1)))
+            return true;
         for (int i = 0; i < text.length(); i++) {
             switch (text.charAt(i)) {
                 case ',':

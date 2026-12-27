@@ -116,8 +116,15 @@ class JLBHResultSerializerTest {
     }
 
     @Test
+    void shouldQuoteProbeNamesThatReadersTrimOrSkip() throws IOException {
+        for (String name : new String[]{"# warmup", "#1", "'quoted'", " padded", "padded\t"})
+            assertEquals("\"" + name + "\",100,200,300,400,,600,\n", probeRow(name));
+    }
+
+    @Test
     void shouldNotQuotePlainProbeNames() throws IOException {
         assertEquals("plain-probe_1 x,100,200,300,400,,600,\n", probeRow("plain-probe_1 x"));
+        assertEquals("read #1's,100,200,300,400,,600,\n", probeRow("read #1's"));
     }
 
     private static String probeRow(String name) throws IOException {
