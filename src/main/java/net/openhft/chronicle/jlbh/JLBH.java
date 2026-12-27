@@ -61,6 +61,18 @@ public class JLBH implements NanoSampler {
     private static final int PERCENTILE_LABEL_WIDTH = 9;
     private static final int VALUE_WIDTH = 12;
     private static final String VALUE_FORMAT = "%" + VALUE_WIDTH + ".2f";
+
+    // Ensure Chronicle-Core Histogram static DecimalFormat symbols initialize under Locale.ROOT
+    // before any caller or test runs under a non-root FORMAT locale such as de_DE.
+    static {
+        Locale saved = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            Locale.setDefault(Locale.Category.FORMAT, Locale.ROOT);
+            new Histogram().toMicrosFormat();
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, saved);
+        }
+    }
     private final SortedMap<String, Histogram> additionHistograms = new ConcurrentSkipListMap<>();
     // wait time between invocations in nanoseconds
     private final long latencyBetweenTasks;
