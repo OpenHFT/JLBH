@@ -244,7 +244,7 @@ public class JLBH implements NanoSampler {
 
                 final long iterations = jlbhOptions.iterations;
 
-                for (int i = 0; i < iterations; i++) {
+                for (long i = 0; i < iterations; i++) {
 
                     if (i % 16 == 0 && i % mod == 0 && startTimeNs > lastPrint + length) {
                         System.out.printf("... run %,d out of %,d%n", i, iterations);
@@ -726,10 +726,9 @@ public class JLBH implements NanoSampler {
     /**
      * Create the histogram used for all probes in JLBH.
      * <p>
-     * The parameters {@code 35}, {@code 8} and {@code 100} configure the
-     * histogram to keep 35 bits of range with eight significant digits and
-     * around one hundred buckets per decade. This provides sub-microsecond
-     * precision over a very wide range of latencies.
+     * The default histogram starts at 100 ns and covers 35 doublings with
+     * 256 buckets per doubling. A latency below 100 ns contributes to the
+     * total sample count without incrementing a bucket.
      * </p>
      *
      * @return newly configured {@link Histogram}
