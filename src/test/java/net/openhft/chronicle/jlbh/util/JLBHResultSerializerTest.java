@@ -41,7 +41,7 @@ class JLBHResultSerializerTest {
     @Test
     void shouldWriteSelectedProbesWithoutOsJitter() throws IOException {
         FakeRunResult endToEnd = new FakeRunResult(P50, P90, P99, P999, null, WORST);
-        FakeRunResult probe = new FakeRunResult(P50.multipliedBy(2), P90, P99, P999, null, WORST);
+        FakeRunResult probe = new FakeRunResult(P50.multipliedBy(2), Duration.ZERO, P99, P999, null, WORST);
         FakeResult result = new FakeResult(endToEnd, Collections.singletonMap("TheProbe", probe), Optional.empty());
 
         File subsetFile = new File(tmp, "subset.csv");
@@ -53,7 +53,7 @@ class JLBHResultSerializerTest {
         assertEquals(3, lines.size());
         assertEquals(",50th p-le,90th p-le,99th p-le,999th p-le,9999th p-le,Worst,", lines.get(0));
         assertEquals("endToEnd,100,200,300,400,,600,", lines.get(1));
-        assertEquals("TheProbe,200,200,300,400,,600,", lines.get(2));
+        assertEquals("TheProbe,200,0,300,400,,600,", lines.get(2));
     }
 
     @Test
@@ -97,6 +97,37 @@ class JLBHResultSerializerTest {
                 Arguments.of("\u00e9", new byte[]{(byte) 0xc3, (byte) 0xa9}),
                 Arguments.of("\u20ac", new byte[]{(byte) 0xe2, (byte) 0x82, (byte) 0xac}),
                 Arguments.of("\ud83d\ude80", new byte[]{(byte) 0xf0, (byte) 0x9f, (byte) 0x9a, (byte) 0x80}));
+    }
+
+    @Test
+    void shouldQuoteProbeNameContainingComma() throws IOException {
+        assertEquals("\"read, decode\",100,200,300,400,,600,\n", probeRow("read, decode"));
+    }
+
+    @Test
+    void shouldQuoteAndDoubleQuotesInProbeName() throws IOException {
+        assertEquals("\"say \"\"hi\"\"\",100,200,300,400,,600,\n", probeRow("say \"hi\""));
+    }
+
+    @Test
+    void shouldQuoteProbeNameContainingLineBreaks() throws IOException {
+        assertEquals("\"two\nlines\",100,200,300,400,,600,\n", probeRow("two\nlines"));
+        assertEquals("\"cr\rlf\",100,200,300,400,,600,\n", probeRow("cr\rlf"));
+    }
+
+    @Test
+    void shouldNotQuotePlainProbeNames() throws IOException {
+        assertEquals("plain-probe_1 x,100,200,300,400,,600,\n", probeRow("plain-probe_1 x"));
+    }
+
+    private static String probeRow(String name) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        JLBHResultSerializer.writeResultsToCSV(resultWithProbe(name), out, Collections.singletonList(name), false);
+        String csv = new String(out.toByteArray(), UTF_8);
+        String prefix = ",50th p-le,90th p-le,99th p-le,999th p-le,9999th p-le,Worst,\n"
+                + "endToEnd,100,200,300,400,,600,\n";
+        assertTrue(csv.startsWith(prefix), csv);
+        return csv.substring(prefix.length());
     }
 
     @ParameterizedTest

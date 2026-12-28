@@ -24,8 +24,12 @@ import java.util.Optional;
  * <p>
  * The generated CSV contains a header row followed by one line per probe.  Each
  * line starts with the probe name and is followed by the 50th, 90th, 99th,
- * 999th and 9999th percentile latencies as well as the worst recorded latency
- * in nanoseconds.
+ * 99.9th and 99.99th percentile latencies (columns {@code 999th p-le} and
+ * {@code 9999th p-le}) as well as the worst recorded latency in nanoseconds.
+ * Each row uses the final run. An absent percentile leaves an empty cell. A measured zero is written as 0.
+ * Every row, including the header, ends with a trailing comma.
+ * A probe name containing a comma, double quote, CR or LF is quoted as in
+ * RFC 4180, with embedded quotes doubled, so each probe stays on one row.
  * <p>
  * A typical usage pattern is to obtain the {@link JLBHResult} from a
  * {@code JLBHResultConsumer} and then call one of the {@code runResultToCSV}
@@ -166,8 +170,42 @@ public class JLBHResultSerializer {
         pw.write(",");
     }
 
-    private static void writeValue(Writer pw, String runResult) throws IOException {
-        pw.write(runResult);
+    private static void writeValue(Writer pw, String text) throws IOException {
+        writeCsvText(pw, text);
         pw.write(",");
+    }
+
+    /**
+     * Writes {@code text} as one CSV field. Text containing a comma, double quote, CR or LF
+     * is quoted as in RFC 4180, with each embedded quote doubled; other text is written as is.
+     */
+    private static void writeCsvText(Writer pw, String text) throws IOException {
+        if (!needsQuoting(text)) {
+            pw.write(text);
+            return;
+        }
+        pw.write('"');
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch == '"')
+                pw.write('"');
+            pw.write(ch);
+        }
+        pw.write('"');
+    }
+
+    private static boolean needsQuoting(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            switch (text.charAt(i)) {
+                case ',':
+                case '"':
+                case '\r':
+                case '\n':
+                    return true;
+                default:
+                    break;
+            }
+        }
+        return false;
     }
 }
