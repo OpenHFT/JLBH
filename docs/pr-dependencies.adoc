@@ -1,0 +1,25 @@
+= Testing prerequisite snapshots
+:lang: en-GB
+:sectnums:
+
+An ordinary build uses the repository's existing dependency versions.
+Before testing a change together with prerequisites from other repositories,
+publish those prerequisites and select their versions for that invocation:
+
+[source,shell]
+----
+mvn verify -Dchronicle.pr.dependencies=<published-bom-version> \
+  -Dchronicle.pr.affinity=<published-affinity-version>
+----
+
+Each option is independent. The BOM selects the coordinated Chronicle libraries;
+the Affinity option selects its separately versioned native thread-ID fixes.
+No versions are published
+or inferred by these profiles.
+
+For TeamCity's direct Java Maven launcher and child Maven invocations, pass the
+same properties through the run's `env._JAVA_OPTIONS`, preserving its existing
+options and adding `-Xms64m -Xmx512m`. `MAVEN_OPTS` alone does not configure a
+direct Java launch. Inspect the resolved versions before interpreting test
+results. These are per-run parameters; no saved TeamCity settings change is
+required.
