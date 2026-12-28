@@ -82,7 +82,7 @@ class JLBHAdditionalCoverageTest {
 
         Method header = JLBH.class.getDeclaredMethod("generateRunSummaryHeader", int.class);
         header.setAccessible(true);
-        assertEquals("Percentile   run1         run2      % Variation", header.invoke(jlbh, 2));
+        assertEquals("Percentile       run1         run2  % Variation", header.invoke(jlbh, 2));
 
         Method unit = JLBH.class.getDeclaredMethod("timeUnitToString", TimeUnit.class);
         unit.setAccessible(true);
